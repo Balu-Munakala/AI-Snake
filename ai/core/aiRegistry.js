@@ -5,7 +5,8 @@ const AI_STRATEGIES = {
     bfs: { AIClass: BFSAI, label: "BFS", pathStyle: { strokeStyle: "rgba(255, 214, 102, 0.8)", lineWidth: 2.5 } },
     "safe-bfs": { AIClass: SafeBFSAI, label: "Safe BFS", pathStyle: { strokeStyle: "rgba(126, 255, 180, 0.9)", lineWidth: 3 } },
     dfs: { AIClass: DFSAI, label: "DFS", pathStyle: { strokeStyle: "rgba(255, 126, 126, 0.9)", lineWidth: 3 } },
-    "a-star": { AIClass: AStarAI, label: "A*", pathStyle: { strokeStyle: "rgba(204, 172, 255, 0.9)", lineWidth: 3 } }
+    "a-star": { AIClass: AStarAI, label: "A*", pathStyle: { strokeStyle: "rgba(204, 172, 255, 0.9)", lineWidth: 3 } },
+    learned: { AIClass: LearnedSnakeAI, label: "Learned shortcuts" }
 };
 
 

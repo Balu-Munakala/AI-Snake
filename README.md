@@ -20,6 +20,10 @@ Run `node benchmarks/snake.cjs` for the strict benchmark. It runs each strategy 
 
 See the [benchmark report](docs/BENCHMARKS.md) for results and the measurement method.
 
+## Learned strategy
+
+Select **Learned shortcuts** from the strategy menu. It uses a Q-table to rank cycle-safe shortcuts to food. See [Learned shortcuts](docs/LEARNED_SNAKE.md) for the training command and evaluation method.
+
 ## Controls
 
 - The directional pad lights up as the snake moves. Use the gear next to Back to reveal the AI details, strategy selector, and path toggle.

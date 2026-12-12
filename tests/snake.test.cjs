@@ -336,7 +336,7 @@ function bootGame() {
         advance, frame, frames, timers, canvasRoutes, forceWallCollision };
 }
 
-const strategies = ['hamiltonian', 'bfs', 'dfs', 'safe-bfs', 'a-star'];
+const strategies = ['hamiltonian', 'bfs', 'dfs', 'safe-bfs', 'a-star', 'learned'];
 
 test('all registered strategies start and move through the browser scripts', () => {
     for (const strategy of strategies) {
@@ -377,7 +377,7 @@ test('strategy selector shows the active entry and DFS reports path length after
     const game = bootGame();
     const selector = game.element('ai-strategy-select');
     assert.deepEqual(selector.children.map(option => option.textContent),
-        ['Hamiltonian', 'BFS', 'Safe BFS', 'DFS', 'A*']);
+        ['Hamiltonian', 'BFS', 'Safe BFS', 'DFS', 'A*', 'Learned shortcuts']);
     game.api.start();
     assert.equal(game.element('ai-route-label').textContent, 'Cycle position');
     game.selectStrategy('dfs');

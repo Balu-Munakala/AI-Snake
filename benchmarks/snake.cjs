@@ -195,4 +195,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { loadGame, runTrial, summarize };
+module.exports = { loadGame, runTrial, seededRandom, summarize };
