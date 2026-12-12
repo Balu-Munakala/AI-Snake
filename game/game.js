@@ -21,13 +21,6 @@
         GAME_OVER: "GAME_OVER"
     });
 
-    const DIRECTIONS = Object.freeze({
-        UP: { x: 0, y: -1 },
-        DOWN: { x: 0, y: 1 },
-        LEFT: { x: -1, y: 0 },
-        RIGHT: { x: 1, y: 0 }
-    });
-
     const KEY_TO_DIRECTION = Object.freeze({
         ArrowUp: "UP",
         ArrowDown: "DOWN",
@@ -67,6 +60,9 @@
         start: $("start-button"),
         pause: $("pause-button"),
         pathButton: $("path-button"),
+        directionPad: $("direction-pad"),
+        aiDetails: $("ai-details"),
+        aiDetailsButton: $("ai-details-button"),
 
         // Start screen
         startPanel: $("start-panel"),
@@ -84,11 +80,13 @@
         liveTime: $("live-time"),
 
         aiStrategySelect: $("ai-strategy-select"),
+        aiStrategyStatus: $("ai-strategy-status"),
         aiHead: $("ai-head"),
         aiFood: $("ai-food"),
         aiCurrentDirection: $("ai-current-direction"),
         aiNextDirection: $("ai-next-direction"),
         aiCyclePosition: $("ai-cycle-position"),
+        aiRouteLabel: $("ai-route-label"),
 
         backButton: $("back-button"),
 
@@ -128,13 +126,17 @@
     const game = {
         state: STATE.READY,
 
-        snake: [],
-        food: null,
-
-        direction: "RIGHT",
+        board: null,
         pendingDirection: "RIGHT",
 
-        score: 0,
+        get snake() {
+            return this.board.snake;
+        },
+
+        get score() {
+            return this.board.score;
+        },
+
         highScore: loadHighScore(),
 
         loopId: null,
@@ -144,15 +146,16 @@
         cellSize: 0,
 
         aiEnabled: true,
-        aiStrategy: "hamiltonian",
-        ai: null,
-
-        aiCycle: [],
+        aiController: null,
+        get aiStrategy() { return this.aiController?.activeId; },
+        get ai() { return this.aiController?.strategy; },
+        get aiCycle() { return this.aiController?.cycle ?? []; },
+        strategyMessage: "",
+        decisionFailure: null,
         showAiPath: true,
 
         aiDecision: {
             nextDirection: null,
-            cycleIndex: null
         },
 
         gameManager: null,
@@ -215,13 +218,6 @@
     //     );
     // }
 
-    function isOpposite(a, b) {
-        return (
-            DIRECTIONS[a].x + DIRECTIONS[b].x === 0 &&
-            DIRECTIONS[a].y + DIRECTIONS[b].y === 0
-        );
-    }
-
     // function isOccupied(cell) {
     //     return game.snake.some(segment =>
     //         sameCell(segment, cell)
@@ -261,13 +257,13 @@
     ========================================================= */
 
     function requestDirection(direction) {
-        if (!DIRECTIONS[direction]) {
+        if (!isSnakeDirection(direction)) {
             return false;
         }
 
         if (
             game.state === STATE.RUNNING &&
-            isOpposite(game.direction, direction)
+            isReverseSnakeDirection(game.board.direction, direction)
         ) {
             return false;
         }
@@ -295,9 +291,9 @@
 
     function resetGame() {
         stopLoop();
+        game.gameManager?.stop();
 
         game.state = STATE.READY;
-        game.score = 0;
 
         // game.snake = [
         //     { x: 10, y: 10 },
@@ -309,29 +305,20 @@
         // game.pendingDirection = "RIGHT";
 
         // game.aiDecision.nextDirection = null;
-        // game.aiDecision.cycleIndex = null;
 
         // game.food = createFood();
 
-        game.environment.reset();
-
-        const state = game.environment.getState();
-
-        game.snake = state.snake;
-        game.food = state.food;
-        game.direction = state.direction;
-        game.pendingDirection = state.direction;
-        game.score = state.score;
+        const initialBoard = game.environment.getInitialBoard();
+        applyStrategySwitch(initialBoard, true);
+        if (!game.ai) {
+            throw new Error(game.strategyMessage || "No AI strategy is available.");
+        }
+        game.ai.reset();
+        game.board = game.environment.reset(game.ai.getInitialBoard?.(initialBoard) ?? initialBoard);
+        game.pendingDirection = game.board.direction;
+        game.decisionFailure = null;
 
         game.aiDecision.nextDirection = null;
-        game.aiDecision.cycleIndex = null;
-
-        if (
-            game.ai &&
-            typeof game.ai.reset === "function"
-        ) {
-            game.ai.reset();
-        }
 
         updateUI();
         render();
@@ -343,7 +330,8 @@
     ========================================================= */
 
     function startGame() {
-        if (game.state === STATE.GAME_OVER) {
+        if (game.state === STATE.GAME_OVER ||
+            (game.state === STATE.READY && game.aiController.pendingId !== null)) {
             resetGame();
         }
 
@@ -354,8 +342,16 @@
             return;
         }
 
+        const resuming = game.state === STATE.PAUSED;
+        game.decisionFailure = null;
         game.state = STATE.RUNNING;
         game.lastTick = performance.now();
+
+        if (resuming) {
+            game.gameManager?.resume();
+        } else {
+            game.gameManager?.startGame();
+        }
 
         startLoop();
 
@@ -395,6 +391,8 @@
             game.state = STATE.PAUSED;
 
             stopLoop();
+            game.gameManager?.pause();
+            applyStrategySwitch(game.board);
 
             updateUI();
             render();
@@ -434,9 +432,14 @@
             return;
         }
 
+        const frameId = game.loopId;
         if (now - game.lastTick >= TICK_MS) {
             game.lastTick = now;
             update();
+        }
+
+        if (game.state !== STATE.RUNNING || game.loopId !== frameId) {
+            return;
         }
 
         render();
@@ -449,84 +452,38 @@
        AI
     ========================================================= */
 
-    function createAIConfig() {
+    function reportStrategy(status) {
+        game.strategyMessage = status;
+        ui.aiStrategyStatus.textContent = status;
+        ui.aiStrategyStatus.classList.toggle("is-hidden", !status);
+    }
 
+    function applyStrategySwitch(board, newRun = false) {
+        const result = game.aiController.applyPending(board, newRun);
+        if (!result) {
+            return;
+        }
+
+        ui.aiStrategySelect.value = game.aiStrategy ?? "";
+        if (result.error) {
+            reportStrategy(`${AIRegistry.getLabel(result.id)}: ${result.error}`);
+            return;
+        }
+        game.aiDecision.nextDirection = null;
+        game.decisionFailure = null;
+        reportStrategy("");
+    }
+
+    function getStrategyOverlay() {
+        if (game.aiCycle.length) {
+            return { cells: game.aiCycle, closed: true };
+        }
         return {
-
-            get snake() {
-                return game.snake;
-            },
-
-            get food() {
-                return game.food;
-            },
-
-            boardWidth:
-                GRID_SIZE,
-
-            boardHeight:
-                GRID_SIZE
+            cells: game.ai?.getPath?.() ?? [],
+            closed: false,
+            style: AIRegistry.getPathStyle(game.aiStrategy)
         };
     }
-
-    function updateAI() {
-        if (!game.aiEnabled || !game.ai) {
-            return;
-        }
-
-        try {
-            const direction =
-                game.ai.getNextDirection();
-
-            if (direction) {
-                game.aiDecision.nextDirection =
-                    direction;
-
-                requestDirection(direction);
-            }
-
-            if (
-                game.aiStrategy ===
-                "hamiltonian"
-            ) {
-                updateHamiltonianPosition();
-            }
-
-        } catch (error) {
-            console.error(
-                "AI error:",
-                error
-            );
-        }
-    }
-
-    function updateHamiltonianPosition() {
-        if (
-            game.aiCycle.length === 0 ||
-            game.snake.length === 0
-        ) {
-            game.aiDecision.cycleIndex =
-                null;
-
-            return;
-        }
-
-        const head =
-            game.snake[0];
-
-        const index =
-            game.aiCycle.findIndex(
-                cell =>
-                    cell.x === head.x &&
-                    cell.y === head.y
-            );
-
-        game.aiDecision.cycleIndex =
-            index >= 0
-                ? index
-                : null;
-    }
-
 
     /* =========================================================
        GAME UPDATE
@@ -627,18 +584,26 @@
     // }
 
     function update() {
-
-        /*
-        * Let AI choose the next direction.
-        */
-        updateAI();
+        applyStrategySwitch(game.board);
+        let direction = game.pendingDirection;
+        if (game.aiEnabled) {
+            const decision = game.aiController.decide(game.board);
+            if (decision.kind !== "move" && decision.kind !== "collision") {
+                game.aiDecision.nextDirection = null;
+                game.decisionFailure = decision;
+                togglePause();
+                return;
+            }
+            direction = decision.direction;
+            game.aiDecision.nextDirection = direction;
+        }
 
         /*
         * Let the environment execute the action.
         */
         const result =
             game.environment.step(
-                game.pendingDirection
+                direction
             );
 
         /*
@@ -647,11 +612,8 @@
         */
         const state = result.state;
 
-        game.snake = state.snake;
-        game.food = state.food;
-        game.direction = state.direction;
+        game.board = state;
         game.pendingDirection = state.direction;
-        game.score = state.score;
 
         /*
         * Update high score.
@@ -666,8 +628,12 @@
         * the game has ended.
         */
         if (result.done) {
-            endGame(result.won);
+            endGame(result.won, result.reason);
             return;
+        }
+
+        if (result.moved) {
+            flashDirection(state.direction);
         }
 
         /*
@@ -688,7 +654,7 @@
        END GAME
     ========================================================= */
 
-    function endGame(won) {
+    function endGame(won, reason) {
         if (game.state === STATE.GAME_OVER) {
             return;
         }
@@ -701,7 +667,9 @@
             won ? "Board cleared!" : "Game over",
             won
                 ? "The AI filled every cell."
-                : "The AI collided with an obstacle."
+                : reason === "wall"
+                    ? "The AI hit the wall."
+                    : "The AI hit its own body."
         );
 
         render();
@@ -723,12 +691,7 @@
     ========================================================= */
 
     function resizeCanvas() {
-        const rect = canvas.getBoundingClientRect();
-
-        const size = Math.max(
-            1,
-            Math.floor(rect.width)
-        );
+        const size = Math.max(1, canvas.clientWidth);
 
         const pixelRatio = Math.min(
             window.devicePixelRatio || 1,
@@ -758,7 +721,40 @@
        UI
     ========================================================= */
 
+    let pressedDirectionKey = null;
+    let directionPulse = null;
+
+    function clearDirectionPad() {
+        directionPulse?.cancel();
+        pressedDirectionKey?.classList.remove("is-pressed");
+        directionPulse = null;
+        pressedDirectionKey = null;
+    }
+
+    function flashDirection(direction) {
+        clearDirectionPad();
+        if (!ui.aiDetails.classList.contains("is-hidden")) {
+            return;
+        }
+
+        pressedDirectionKey = ui.directionPad.querySelector(`[data-direction="${direction}"]`);
+        pressedDirectionKey.classList.add("is-pressed");
+        if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            directionPulse = pressedDirectionKey.animate?.(
+                [
+                    { boxShadow: "0 0 20px var(--snake)" },
+                    { boxShadow: "0 0 12px var(--snake-glow)" }
+                ],
+                { duration: TICK_MS }
+            );
+        }
+    }
+
     function updateUI(title, detail) {
+        if (game.state !== STATE.RUNNING) {
+            clearDirectionPad();
+        }
+
         ui.score.textContent = String(game.score);
         ui.highScore.textContent = String(game.highScore);
 
@@ -769,12 +765,12 @@
         const messages = {
             [STATE.READY]: [
                 "AI Ready",
-                "The Hamiltonian AI will play automatically."
+                "The snake will play automatically."
             ],
 
             [STATE.PAUSED]: [
                 "Paused",
-                "Press Space or Resume to continue."
+                game.decisionFailure?.message ?? "Press Space or Resume to continue."
             ],
 
             [STATE.GAME_OVER]: [
@@ -929,44 +925,24 @@
     }
 
     function updateAiDecisionUI() {
-        try {
-            if (!game.snake.length) {
-                return;
-            }
-
-            const head = game.snake[0];
-
-            if (
-                game.aiStrategy ===
-                "hamiltonian" &&
-                game.aiDecision.cycleIndex !== null
-            ) {
-                ui.aiCyclePosition.textContent =
-                    `${game.aiDecision.cycleIndex + 1} / ${game.aiCycle.length}`;
-            } else if (
-                game.aiStrategy === "bfs" || game.aiStrategy === "safe-bfs"
-            ) {
-                ui.aiCyclePosition.textContent =
-                    `${game.ai.getPath().length} cells`;
-            } else {
-                ui.aiCyclePosition.textContent =
-                    "--";
-            }
-
-            ui.aiHead.textContent = `(${head.x}, ${head.y})`;
-
-            ui.aiFood.textContent =
-                game.food
-                    ? `(${game.food.x}, ${game.food.y})`
-                    : "None";
-
-            ui.aiCurrentDirection.textContent = game.direction;
-
-            ui.aiNextDirection.textContent = game.aiDecision.nextDirection || "--";
-
-        } catch (err) {
-            console.error("Error in updateAiDecisionUI:", err);
+        const [head] = game.snake;
+        if (!head) {
+            return;
         }
+
+        const { cells, closed } = getStrategyOverlay();
+        ui.aiRouteLabel.textContent = closed ? "Cycle position" : "Path length";
+        const cycleIndex = closed ? cells.findIndex(cell => sameCell(cell, head)) : -1;
+        const steps = Math.max(0, cells.length - 1);
+        ui.aiCyclePosition.textContent = closed
+            ? cycleIndex < 0 ? "--" : `${cycleIndex + 1} / ${cells.length}`
+            : steps === 0 ? "--" : `${steps} ${steps === 1 ? "move" : "moves"}`;
+
+        const food = game.board.food;
+        ui.aiHead.textContent = `(${head.x}, ${head.y})`;
+        ui.aiFood.textContent = food ? `(${food.x}, ${food.y})` : "None";
+        ui.aiCurrentDirection.textContent = game.board.direction;
+        ui.aiNextDirection.textContent = game.aiDecision.nextDirection || "--";
     }
 
     function showStartScreen() {
@@ -1032,322 +1008,17 @@
     // };
 
     function render() {
-        const size = game.boardSize;
-
-        if (!size) {
-            return;
-        }
-
-        /*
-         * Background.
-         */
-        ctx.clearRect(0, 0, size, size);
-
-        ctx.fillStyle = "#12191d";
-        ctx.fillRect(0, 0, size, size);
-
-        /*
-         * Grid.
-         */
-        ctx.strokeStyle = "#1c292d";
-        ctx.lineWidth = 1;
-
-        for (let i = 1; i < GRID_SIZE; i++) {
-            const p =
-                Math.round(i * game.cellSize) + 0.5;
-
-            ctx.beginPath();
-
-            ctx.moveTo(p, 0);
-            ctx.lineTo(p, size);
-
-            ctx.moveTo(0, p);
-            ctx.lineTo(size, p);
-
-            ctx.stroke();
-        }
-
-        /*
-        * Hamiltonian AI path.
-        */
-        if (game.showAiPath) {
-            const renderer =
-                AI_PATH_RENDERERS[game.aiStrategy];
-
-            if (renderer) {
-                renderer();
-            }
-        }
-
-        /*
-         * Food.
-         */
-        if (game.food) {
-            ctx.fillStyle = "#ff785a";
-            drawCell(game.food, 0.18);
-        }
-
-        /*
-         * Snake.
-         */
-        game.snake.forEach((segment, index) => {
-            ctx.fillStyle =
-                index === 0
-                    ? "#d5ff91"
-                    : "#b9f267";
-
-            drawCell(segment, 0.1);
-        });
+        const showOverlay = game.showAiPath && !ui.aiDetails.classList.contains("is-hidden");
+        const overlay = showOverlay ? getStrategyOverlay() : null;
+        renderSnakeBoard(ctx, game.board, game.boardSize, game.cellSize, overlay);
     }
-
-    function drawHamiltonianPath() {
-        ctx.save();
-
-        ctx.strokeStyle = "rgba(155, 214, 255, 0.35)";
-        ctx.lineWidth = 1.5;
-
-        ctx.beginPath();
-
-        game.aiCycle.forEach((cell, index) => {
-            const centerX =
-                cell.x * game.cellSize +
-                game.cellSize / 2;
-
-            const centerY =
-                cell.y * game.cellSize +
-                game.cellSize / 2;
-
-            if (index === 0) {
-                ctx.moveTo(
-                    centerX,
-                    centerY
-                );
-            } else {
-                ctx.lineTo(
-                    centerX,
-                    centerY
-                );
-            }
-        });
-
-        /*
-        * Close the Hamiltonian cycle.
-        */
-        const first = game.aiCycle[0];
-
-        ctx.lineTo(
-            first.x * game.cellSize +
-            game.cellSize / 2,
-
-            first.y * game.cellSize +
-            game.cellSize / 2
-        );
-
-        ctx.stroke();
-
-        ctx.restore();
-    }
-
-    // function drawBfsPath() {
-    //     const path = game.ai.getPath();
-
-    //     if (!path || path.length < 2) {
-    //         return;
-    //     }
-
-    //     ctx.save();
-
-    //     ctx.strokeStyle = "rgba(255, 214, 102, 0.8)";
-    //     ctx.lineWidth = 2.5;
-
-    //     ctx.beginPath();
-
-    //     path.forEach((cell, index) => {
-    //         const centerX =
-    //             cell.x * game.cellSize +
-    //             game.cellSize / 2;
-
-    //         const centerY =
-    //             cell.y * game.cellSize +
-    //             game.cellSize / 2;
-
-    //         if (index === 0) {
-    //             ctx.moveTo(
-    //                 centerX,
-    //                 centerY
-    //             );
-    //         } else {
-    //             ctx.lineTo(
-    //                 centerX,
-    //                 centerY
-    //             );
-    //         }
-    //     });
-
-    //     ctx.stroke();
-
-    //     ctx.restore();
-    // }
-
-    // function drawSafeBfsPath() {
-
-    //     const path =
-    //         game.ai.getPath();
-
-    //     if (
-    //         !path ||
-    //         path.length < 2
-    //     ) {
-    //         return;
-    //     }
-
-    //     ctx.save();
-
-    //     /*
-    //     * Safe BFS path.
-    //     */
-    //     ctx.strokeStyle =
-    //         "rgba(126, 255, 180, 0.9)";
-
-    //     ctx.lineWidth = 3;
-
-    //     ctx.beginPath();
-
-
-    //     path.forEach(
-    //         (cell, index) => {
-
-    //             const centerX =
-    //                 cell.x *
-    //                     game.cellSize +
-    //                 game.cellSize / 2;
-
-    //             const centerY =
-    //                 cell.y *
-    //                     game.cellSize +
-    //                 game.cellSize / 2;
-
-
-    //             if (index === 0) {
-
-    //                 ctx.moveTo(
-    //                     centerX,
-    //                     centerY
-    //                 );
-
-    //             } else {
-
-    //                 ctx.lineTo(
-    //                     centerX,
-    //                     centerY
-    //                 );
-    //             }
-    //         }
-    //     );
-
-
-    //     ctx.stroke();
-
-    //     ctx.restore();
-    // }
-
-    const AI_PATH_RENDERERS = {
-        hamiltonian: () => {
-            drawHamiltonianPath();
-        },
-
-        bfs: () => {
-            drawAiPath(
-                {
-                    strokeStyle: "rgba(255, 214, 102, 0.8)",
-                    lineWidth: 2.5
-                }
-            );
-        },
-
-        "safe-bfs": () => {
-            drawAiPath(
-                {
-                    strokeStyle: "rgba(126, 255, 180, 0.9)",
-                    lineWidth: 3
-                }
-            );
-        },
-
-        dfs: () => {
-            drawAiPath(
-                {
-                    strokeStyle: "rgba(255, 126, 126, 0.9)",
-                    lineWidth: 3
-                }
-            );
-        }
-    };
-
-    function drawAiPath(style) {
-        if (!game.ai || typeof game.ai.getPath !== "function") {
-            return;
-        }
-
-        const path = game.ai.getPath();
-
-        if (!Array.isArray(path) || path.length < 2) {
-            return;
-        }
-
-        ctx.save();
-
-        ctx.strokeStyle = style.strokeStyle;
-        ctx.lineWidth = style.lineWidth;
-
-        ctx.beginPath();
-
-        path.forEach((cell, index) => {
-            const centerX =
-                cell.x * game.cellSize +
-                game.cellSize / 2;
-
-            const centerY =
-                cell.y * game.cellSize +
-                game.cellSize / 2;
-
-            if (index === 0) {
-                ctx.moveTo(centerX, centerY);
-            } else {
-                ctx.lineTo(centerX, centerY);
-            }
-        });
-
-        ctx.stroke();
-
-        ctx.restore();
-    }
-
-
-
-
-    function drawCell(cell, insetFactor) {
-        const inset =
-            game.cellSize * insetFactor;
-
-        const size =
-            game.cellSize - inset * 2;
-
-        ctx.fillRect(
-            cell.x * game.cellSize + inset,
-            cell.y * game.cellSize + inset,
-            size,
-            size
-        );
-    }
-
-
-    /* =========================================================
-       KEYBOARD
-    ========================================================= */
 
     function onKeyDown(event) {
         const key = event.key;
+
+        if (event.target?.closest?.("button, select")) {
+            return;
+        }
 
         /*
          * Browser refresh shortcut.
@@ -1491,6 +1162,13 @@
 
         getState: () => game.state,
 
+        getAIStatus: () => ({
+            active: game.aiStrategy,
+            pending: game.aiController?.pendingId ?? null,
+            message: game.strategyMessage,
+            failure: game.decisionFailure?.kind ?? null
+        }),
+
         getGameState: () => ({
             state: game.state,
 
@@ -1499,14 +1177,14 @@
                 y: segment.y
             })),
 
-            food: game.food
+            food: game.board.food
                 ? {
-                    x: game.food.x,
-                    y: game.food.y
+                    x: game.board.food.x,
+                    y: game.board.food.y
                 }
                 : null,
 
-            direction: game.direction,
+            direction: game.board.direction,
 
             pendingDirection:
                 game.pendingDirection,
@@ -1574,10 +1252,6 @@
         resetGame();
         startGame();
 
-        if (game.gameManager) {
-            game.gameManager.startGame();
-        }
-
         canvas.focus();
     }
 
@@ -1619,6 +1293,17 @@
         }
     );
 
+    ui.aiDetailsButton.addEventListener("click", () => {
+        const showDetails = ui.aiDetails.classList.toggle("is-hidden") === false;
+        ui.directionPad.classList.toggle("is-hidden", showDetails);
+        ui.aiDetailsButton.setAttribute("aria-expanded", String(showDetails));
+        const label = showDetails ? "Hide AI details" : "Show AI details";
+        ui.aiDetailsButton.setAttribute("aria-label", label);
+        ui.aiDetailsButton.title = label;
+        clearDirectionPad();
+        render();
+    });
+
     ui.pathButton.addEventListener(
         "click",
         () => {
@@ -1640,68 +1325,27 @@
         "click",
         () => {
             resetGame();
-
-            if (game.gameManager) {
-                game.gameManager.clearRestartTimer();
-            }
-
             showStartScreen();
         }
     );
 
     ui.aiStrategySelect.addEventListener("change", () => {
-        const strategy = ui.aiStrategySelect.value;
-
-        ui.aiStrategySelect.value =
-            game.aiStrategy;
-
-        game.aiStrategy =
-            strategy;
-
-        game.ai =
-            AIRegistry.create(
-                strategy,
-                createAIConfig()
-            );
-
-        game.ai.initialize();
-
-        if (
-            game.aiStrategy ===
-            "hamiltonian"
-        ) {
-            game.aiCycle =
-                game.ai.getCycle();
+        const id = ui.aiStrategySelect.value;
+        const { error } = game.aiController.request(id);
+        ui.aiStrategySelect.value = game.aiStrategy;
+        if (error) {
+            reportStrategy(error);
+        } else if (game.aiController.pendingId === null) {
+            reportStrategy("");
+        } else if (game.state === STATE.PAUSED) {
+            applyStrategySwitch(game.board);
+            updateUI();
+            render();
         } else {
-            game.aiCycle = [];
+            const boundary = game.state === STATE.RUNNING ? "the next tick" : "the next run";
+            reportStrategy(`${AIRegistry.getLabel(id)} queued for ${boundary}.`);
         }
-
-        /*
-        * Clear previous AI decision.
-        */
-        game.aiDecision.nextDirection =
-            null;
-
-        game.aiDecision.cycleIndex =
-            null;
-
-        /*
-        * Reset the board using
-        * the newly selected AI.
-        */
-        resetGame();
-
-        /*
-        * Make sure the dropdown reflects
-        * the actual active strategy.
-        */
-        ui.aiStrategySelect.value =
-            game.aiStrategy;
-
-        updateUI();
-        render();
-    }
-    );
+    });
 
     window.addEventListener(
         "resize",
@@ -1724,37 +1368,16 @@
     ========================================================= */
 
     function initialize() {
-        /*
-         * HamiltonianAI must already be loaded.
-         */
-        if (typeof HamiltonianAI !== "function") {
-            throw new Error(
-                "HamiltonianAI is not loaded. Check index.html."
-            );
-        }
-
-        game.environment = new SnakeEnvironment({
-            width: GRID_SIZE,
-            height: GRID_SIZE
-        });
-
-        /*
-         * Create AI.
-         */
-        game.ai = AIRegistry.create(
-            game.aiStrategy,
-            createAIConfig()
-        );
-
-        game.ai.initialize();
-
-        if (
-            game.aiStrategy === "hamiltonian"
-        ) {
-            game.aiCycle =
-                game.ai.getCycle();
-        }
-
+        game.environment = new SnakeEnvironment({ width: GRID_SIZE, height: GRID_SIZE });
+        game.board = game.environment.getState();
+        game.aiController = new AIController(AIRegistry);
+        game.aiController.request("hamiltonian");
+        ui.aiStrategySelect.replaceChildren(...AIRegistry.getStrategies().map(id => {
+            const option = document.createElement("option");
+            option.value = id;
+            option.textContent = AIRegistry.getLabel(id);
+            return option;
+        }));
 
         /*
          * GameManager must already be loaded.

@@ -9,7 +9,7 @@
 
   <title>Snake AI</title>
 
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=switching" />
 </head>
 
 <body>
@@ -189,16 +189,18 @@
 
       </section>
 
-      <section class="ai-decision-panel" aria-label="AI decision information">
+      <section id="direction-pad" class="direction-pad" aria-label="Snake movement">
+        <span data-direction="UP" aria-label="Up" role="img">↑</span>
+        <span data-direction="LEFT" aria-label="Left" role="img">←</span>
+        <span data-direction="DOWN" aria-label="Down" role="img">↓</span>
+        <span data-direction="RIGHT" aria-label="Right" role="img">→</span>
+      </section>
+
+      <section id="ai-details" class="ai-decision-panel is-hidden" aria-label="AI decision information">
 
         <div class="ai-decision-header">
-          <span class="panel-label">AI DECISION</span>
-          <select id="ai-strategy-select">
-            <option value="hamiltonian">Hamiltonian</option>
-            <option value="bfs">BFS</option>
-            <option value="safe-bfs">Safe BFS</option>
-            <option value="dfs">DFS</option>
-          </select>
+          <label class="panel-label" for="ai-strategy-select">Active strategy</label>
+          <select id="ai-strategy-select"></select>
         </div>
 
         <div class="ai-decision-grid">
@@ -224,10 +226,14 @@
           </div>
 
           <div class="ai-decision-item">
-            <span>Cycle Position</span>
+            <span id="ai-route-label">Path length</span>
             <strong id="ai-cycle-position">--</strong>
           </div>
 
+        </div>
+
+        <div class="ai-decision-actions">
+          <button id="path-button" type="button">Hide AI Path</button>
         </div>
 
       </section>
@@ -242,6 +248,7 @@
         <p id="status" class="status" role="status">
           READY
         </p>
+        <p id="ai-strategy-status" class="strategy-status is-hidden" role="status"></p>
 
         <div class="actions">
 
@@ -253,13 +260,13 @@
             Pause
           </button>
 
-          <button id="path-button" type="button">
-            Hide AI Path
-          </button>
-
           <button id="back-button" type="button">
             Back
           </button>
+
+          <button id="ai-details-button" class="ai-details-button" type="button"
+                  aria-label="Show AI details" aria-controls="ai-details" aria-expanded="false"
+                  title="Show AI details">⚙</button>
 
         </div>
 
@@ -424,18 +431,22 @@
   ========================================================== -->
 
   <script src="ai/core/gridUtils.js"></script>
+  <script src="game/gameRules.js"></script>
   <script src="ai/core/aiInterface.js"></script>
 
-  <script src="ai/hamiltonianAI.js"></script>
+  <script src="ai/hamiltonianAI.js?v=switching"></script>
   <script src="ai/bfsAI.js"></script>
-  <script src="ai/safeBfsAI.js"></script>
+  <script src="ai/safeBfsAI.js?v=tail-path"></script>
   <script src="ai/dfsAI.js"></script>
+  <script src="ai/aStarAI.js"></script>
 
-  <script src="ai/core/aiRegistry.js"></script>
+  <script src="ai/core/aiRegistry.js?v=a-star"></script>
 
-  <script src="game/snakeEnvironment.js"></script>
-  <script src="game/gameManager.js"></script>
-  <script src="game/game.js"></script>
+  <script src="game/aiController.js?v=diagnostics"></script>
+  <script src="game/canvasRenderer.js?v=continuous-snake"></script>
+  <script src="game/snakeEnvironment.js?v=switching"></script>
+  <script src="game/gameManager.js?v=lifecycle-2"></script>
+  <script src="game/game.js?v=diagnostics"></script>
 
 </body>
 

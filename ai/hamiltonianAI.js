@@ -465,12 +465,37 @@ class HamiltonianAI extends AIInterface {
         return [...this.cycle];
     }
 
-    /**
-     * Reset AI state.
-     */
-    reset() {
-        this.cycle = [];
-        this.positionToIndex.clear();
-        this.initialized = false;
+    getInitialBoard(board) {
+        const index = this.positionToIndex.get(positionKey(board.snake[0].x, board.snake[0].y));
+        const length = this.cycle.length;
+        const snake = board.snake.map((_, offset) => ({
+            ...this.cycle[(index - offset + length) % length]
+        }));
+        return { ...board, snake, direction: getDirection(snake[1], snake[0]) };
+    }
+
+    getActivationError(board) {
+        const length = this.cycle.length;
+        const [head, ...body] = board.snake;
+        if (!head || !length) {
+            return "Hamiltonian requires a board with a snake and a valid cycle.";
+        }
+        const headIndex = this.positionToIndex.get(positionKey(head.x, head.y));
+        let previousDistance = 0;
+        // From head to tail, cycle indices must go backward without crossing the head.
+        for (const segment of body) {
+            const index = this.positionToIndex.get(positionKey(segment.x, segment.y));
+            const distance = (headIndex - index + length) % length;
+            if (!Number.isInteger(distance) || distance <= previousDistance) {
+                return "Hamiltonian requires the snake body to follow the cycle in order.";
+            }
+            previousDistance = distance;
+        }
+
+        const next = this.cycle[(headIndex + 1) % length];
+        if (!next || !transitionSnakeMove(board, getDirection(head, next)).moved) {
+            return "Hamiltonian cannot safely take its next cycle step.";
+        }
+        return null;
     }
 }

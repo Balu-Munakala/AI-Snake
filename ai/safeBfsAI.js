@@ -86,6 +86,18 @@ class SafeBFSAI extends AIInterface {
             return null;
         }
 
+        const body = this.snake;
+        const board = this.config.snapshot ?? {
+            width: this.width,
+            height: this.height,
+            snake: body,
+            food,
+            direction: (body.length > 1 ? getDirection(body[1], head) : null) ?? "RIGHT",
+            score: 0,
+            done: false,
+            won: false
+        };
+
         if (
             sameCell(
                 head,
@@ -105,7 +117,8 @@ class SafeBFSAI extends AIInterface {
         const safeFoodCandidates =
             this.findSafeFoodPaths(
                 head,
-                food
+                food,
+                board
             );
 
 
@@ -149,7 +162,8 @@ class SafeBFSAI extends AIInterface {
         const fallback =
         this.findBestSurvivalMove(
             head,
-            food
+            food,
+            board
         );
 
         if (!fallback) {
@@ -175,7 +189,8 @@ class SafeBFSAI extends AIInterface {
      */
     findSafeFoodPaths(
         head,
-        food
+        food,
+        board
     ) {
 
         const candidates = [];
@@ -190,133 +205,31 @@ class SafeBFSAI extends AIInterface {
         ) {
 
             /*
-             * First move must be inside board.
-             */
-            if (
-                !isInsideBoard(
-                    firstMove, this.width, this.height
-                )
-            ) {
-                continue;
-            }
-
-
-            /*
              * Simulate the first movement.
              */
-            const afterFirstMove =
-                this.simulateMove(
-                    this.snake,
-                    firstMove
-                );
+            const firstResult = this.simulateMove(board, firstMove);
+            const afterFirstMove = firstResult.state.snake;
 
 
-            if (!afterFirstMove) {
+            if (!firstResult.moved) {
                 continue;
             }
 
 
-            /*
-             * Find shortest path from the
-             * new state to food.
-             */
-            const remainingPath =
-                this.findPath(
-                    afterFirstMove,
-                    afterFirstMove[0],
-                    food,
-                    true
-                );
-
-
-            if (
-                !remainingPath ||
-                remainingPath.length < 1
-            ) {
+            const remainingPath = this.findPath(
+                afterFirstMove,
+                afterFirstMove[0],
+                food,
+                true,
+                next => this.simulateMove(firstResult.state, next).moved
+            );
+            if (!remainingPath) {
                 continue;
             }
 
-
-            /*
-             * Combine:
-             *
-             * current head
-             *      +
-             * remaining path
-             */
-            const completePath = [
-                head,
-                ...remainingPath
-            ];
-
-
-            /*
-             * The path must actually end at food.
-             */
-            const last =
-                completePath[
-                    completePath.length - 1
-                ];
-
-            if (
-                !sameCell(
-                    last,
-                    food
-                )
-            ) {
-                continue;
-            }
-
-
-            /*
-             * Simulate the entire food path.
-             */
-            const afterFood =
-                this.simulatePath(
-                    this.snake,
-                    completePath
-                );
-
-
-            if (!afterFood) {
-                continue;
-            }
-
-
-            /*
-             * After eating food, determine whether
-             * the head can still reach the tail.
-             */
-            const simulatedHead =
-                afterFood[0];
-
-            const simulatedTail =
-                afterFood[
-                    afterFood.length - 1
-                ];
-
-
-            const tailPath =
-                this.findPath(
-                    afterFood,
-                    simulatedHead,
-                    simulatedTail,
-                    true
-                );
-
-
-            /*
-             * If the tail is reachable, this food
-             * route is considered safe.
-             */
-            if (
-                tailPath &&
-                tailPath.length >= 2
-            ) {
-
-                candidates.push({
-                    path: completePath
-                });
+            const afterFood = this.simulatePath(firstResult.state, remainingPath);
+            if (afterFood && (afterFood.won || this.findTailPath(afterFood))) {
+                candidates.push({ path: [head, ...remainingPath] });
             }
         }
 
@@ -331,7 +244,8 @@ class SafeBFSAI extends AIInterface {
      */
     findBestSurvivalMove(
         head,
-        food
+        food,
+        board
     ) {
 
         const candidates = [];
@@ -345,25 +259,14 @@ class SafeBFSAI extends AIInterface {
             of neighbors
         ) {
 
-            if (
-                !isInsideBoard(
-                    neighbor, this.width, this.height
-                )
-            ) {
+            const result = this.simulateMove(board, neighbor);
+
+
+            if (!result.moved) {
                 continue;
             }
 
-
-            const simulatedSnake =
-                this.simulateMove(
-                    this.snake,
-                    neighbor
-                );
-
-
-            if (!simulatedSnake) {
-                continue;
-            }
+            const simulatedSnake = result.state.snake;
 
 
             /*
@@ -375,26 +278,7 @@ class SafeBFSAI extends AIInterface {
                     simulatedSnake[0]
                 );
 
-            const simulatedHead =
-                simulatedSnake[0];
-
-            const simulatedTail =
-                simulatedSnake[
-                    simulatedSnake.length - 1
-                ];
-
-            const tailPath =
-                this.findPath(
-                    simulatedSnake,
-                    simulatedHead,
-                    simulatedTail,
-                    true
-                );
-
-            const canReachTail =
-                tailPath !== null &&
-                tailPath.length >= 2;
-
+            const canReachTail = this.findTailPath(result.state) !== null;
 
             /*
              * Also calculate distance to food.
@@ -473,138 +357,34 @@ class SafeBFSAI extends AIInterface {
     }
 
 
-    /**
-     * Simulate one movement.
-     *
-     * Returns null if the movement causes
-     * an immediate collision.
-     */
-    simulateMove(
-        snakeState,
-        nextHead
-    ) {
-
-        if (
-            !isInsideBoard(
-                nextHead, this.width, this.height
-            )
-        ) {
-            return null;
-        }
-
-
-        const willEat =
-            this.food &&
-            sameCell(
-                nextHead,
-                this.food
-            );
-
-
-        /*
-         * Everything except the tail is
-         * immediately occupied.
-         *
-         * The tail moves away unless food
-         * is eaten.
-         */
-        const bodyToCheck =
-            willEat
-                ? snakeState
-                : snakeState.slice(
-                    0,
-                    -1
-                );
-
-
-        for (
-            const segment
-            of bodyToCheck
-        ) {
-
-            if (
-                sameCell(
-                    segment,
-                    nextHead
-                )
-            ) {
-
-                return null;
-            }
-        }
-
-
-        const result =
-            snakeState.map(
-                segment => ({
-                    x: segment.x,
-                    y: segment.y
-                })
-            );
-
-
-        result.unshift({
-            x: nextHead.x,
-            y: nextHead.y
-        });
-
-
-        /*
-         * If food isn't eaten,
-         * tail moves away.
-         */
-        if (!willEat) {
-            result.pop();
-        }
-
-
-        return result;
+    findTailPath(board) {
+        const path = this.findPath(
+            board.snake,
+            board.snake[0],
+            board.snake.at(-1),
+            true,
+            next => this.simulateMove(board, next).moved
+        );
+        return path?.length > 1 && this.simulatePath(board, path) ? path : null;
     }
 
-
-    /**
-     * Simulate a complete path.
-     */
-    simulatePath(
-        originalSnake,
-        path
-    ) {
-
-        let currentSnake =
-            originalSnake.map(
-                segment => ({
-                    x: segment.x,
-                    y: segment.y
-                })
-            );
-
-
-        for (
-            let i = 1;
-            i < path.length;
-            i++
-        ) {
-
-            const nextSnake =
-                this.simulateMove(
-                    currentSnake,
-                    path[i]
-                );
-
-
-            if (!nextSnake) {
-                return null;
-            }
-
-
-            currentSnake =
-                nextSnake;
-        }
-
-
-        return currentSnake;
+    simulateMove(board, nextHead) {
+        const head = board.snake[0];
+        const direction = head && nextHead ? getDirection(head, nextHead) : null;
+        return transitionSnakeMove(board, direction);
     }
 
+    simulatePath(board, path) {
+        let state = board;
+        for (let index = 1; index < path.length; index++) {
+            const result = this.simulateMove(state, path[index]);
+            if (!result.moved) {
+                return null;
+            }
+            state = result.state;
+        }
+        return state;
+    }
 
     /**
      * BFS pathfinding.
@@ -613,7 +393,8 @@ class SafeBFSAI extends AIInterface {
         snakeState,
         start,
         target,
-        allowTail
+        allowTail,
+        canStartWith
     ) {
 
         const queue = [];
@@ -781,6 +562,9 @@ class SafeBFSAI extends AIInterface {
                     continue;
                 }
 
+                if (currentKey === startKey && canStartWith && !canStartWith(neighbor)) {
+                    continue;
+                }
 
                 visited.add(
                     neighborKey

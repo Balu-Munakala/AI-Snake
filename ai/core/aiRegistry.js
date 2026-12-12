@@ -1,25 +1,23 @@
 "use strict";
 
 const AI_STRATEGIES = {
-    hamiltonian: HamiltonianAI,
-    bfs: BFSAI,
-    "safe-bfs": SafeBFSAI,
-    dfs: DFSAI
+    hamiltonian: { AIClass: HamiltonianAI, label: "Hamiltonian" },
+    bfs: { AIClass: BFSAI, label: "BFS", pathStyle: { strokeStyle: "rgba(255, 214, 102, 0.8)", lineWidth: 2.5 } },
+    "safe-bfs": { AIClass: SafeBFSAI, label: "Safe BFS", pathStyle: { strokeStyle: "rgba(126, 255, 180, 0.9)", lineWidth: 3 } },
+    dfs: { AIClass: DFSAI, label: "DFS", pathStyle: { strokeStyle: "rgba(255, 126, 126, 0.9)", lineWidth: 3 } },
+    "a-star": { AIClass: AStarAI, label: "A*", pathStyle: { strokeStyle: "rgba(204, 172, 255, 0.9)", lineWidth: 3 } }
 };
 
 
 function createAI(strategy, config) {
 
-    const AIClass =
-        AI_STRATEGIES[strategy];
-
-    if (!AIClass) {
+    if (!AIRegistry.hasStrategy(strategy)) {
         throw new Error(
             `Unsupported AI strategy: ${strategy}`
         );
     }
 
-    return new AIClass(config);
+    return new AI_STRATEGIES[strategy].AIClass(config);
 }
 
 
@@ -32,9 +30,15 @@ const AIRegistry = Object.freeze({
     },
 
     hasStrategy(strategy) {
-        return Boolean(
-            AI_STRATEGIES[strategy]
-        );
+        return typeof strategy === "string" && Object.hasOwn(AI_STRATEGIES, strategy);
+    },
+
+    getLabel(strategy) {
+        return AI_STRATEGIES[strategy]?.label ?? strategy;
+    },
+
+    getPathStyle(strategy) {
+        return AI_STRATEGIES[strategy]?.pathStyle;
     },
 
     create(strategy, config) {

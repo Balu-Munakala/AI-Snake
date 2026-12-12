@@ -524,6 +524,61 @@ button:disabled {
    AI DECISION PANEL
 ========================================================= */
 
+.direction-pad {
+  display: grid;
+  grid-template-columns: repeat(3, var(--direction-key-size, 42px));
+  grid-template-areas: ". up ." "left down right";
+  justify-content: center;
+  gap: 4px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+.direction-pad [data-direction] {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #161922;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 1.2rem;
+  user-select: none;
+}
+
+.direction-pad [data-direction="UP"] { grid-area: up; }
+.direction-pad [data-direction="LEFT"] { grid-area: left; }
+.direction-pad [data-direction="DOWN"] { grid-area: down; }
+.direction-pad [data-direction="RIGHT"] { grid-area: right; }
+
+.direction-pad .is-pressed {
+  background: var(--snake);
+  color: #050505;
+  box-shadow: 0 0 12px var(--snake-glow);
+}
+
+.controls-panel .ai-details-button {
+  padding-inline: 12px;
+  line-height: 1;
+}
+
+.ai-details-button[aria-expanded="true"] {
+  border-color: var(--line-highlight);
+  color: var(--snake);
+}
+
+.ai-decision-actions {
+  padding: 6px 12px;
+}
+
+.ai-decision-actions button {
+  padding: 6px 12px;
+  font-size: 0.875rem;
+}
+
 .ai-decision-panel {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -658,6 +713,13 @@ button:disabled {
   border-radius: 50%;
   box-shadow: 0 0 12px var(--snake-glow);
   animation: blink 1.5s ease-in-out infinite;
+}
+
+.strategy-status {
+  width: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 @keyframes blink {
@@ -811,6 +873,11 @@ kbd:hover {
   .controls-panel .actions button {
     width: 100%;
   }
+
+  .controls-panel .actions .ai-details-button {
+    align-self: center;
+    width: auto;
+  }
   
   .stats-header {
     flex-direction: column;
@@ -824,6 +891,151 @@ kbd:hover {
   
   .start-panel {
     padding: 32px 20px;
+  }
+}
+
+@media (min-width: 861px) and (min-height: 480px) {
+  .app-shell {
+    width: min(100% - 32px, 1280px);
+    height: 100dvh;
+    padding: clamp(8px, 2dvh, 20px) 0;
+    gap: clamp(8px, 2dvh, 20px);
+  }
+
+  .topbar {
+    flex: none;
+    padding: clamp(8px, 1.8dvh, 20px) 24px;
+  }
+
+  .topbar .eyebrow {
+    margin-bottom: 4px;
+  }
+
+  .topbar h1 {
+    font-size: clamp(2rem, 6dvh, 3.5rem);
+  }
+
+  .score-card {
+    padding: 6px 16px;
+  }
+
+  .start-panel,
+  .stats-screen,
+  .game-screen {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .start-panel {
+    padding: 16px 24px;
+    animation: none;
+  }
+
+  .start-description {
+    margin: 10px auto clamp(12px, 3dvh, 30px);
+  }
+
+  .quick-stats {
+    margin-bottom: clamp(12px, 3dvh, 30px);
+  }
+
+  .quick-stat,
+  .stat-card {
+    padding: clamp(8px, 2dvh, 24px) 12px;
+  }
+
+  .stats-screen {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: clamp(12px, 3dvh, 32px);
+  }
+
+  .stats-header {
+    margin-bottom: clamp(8px, 2dvh, 20px);
+    padding-bottom: clamp(8px, 2dvh, 20px);
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(6px, 1.5dvh, 16px);
+    margin-bottom: 0;
+  }
+
+  .stats-grid .stat-card {
+    display: grid;
+    align-content: center;
+    gap: 4px;
+  }
+
+  .stats-grid .stat-card span {
+    margin-bottom: 0;
+  }
+
+  .game-screen {
+    container-type: size;
+    display: grid;
+    grid-template-columns: min(55%, 640px) minmax(0, 1fr);
+    grid-template-rows: repeat(3, max-content);
+    align-content: start;
+    gap: clamp(6px, 1.5dvh, 16px);
+  }
+
+  .game-area {
+    grid-row: 1 / -1;
+    position: relative;
+  }
+
+  .game-area .canvas-wrap {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: min(100%, 640px, 100cqh);
+  }
+
+  .live-stats,
+  .ai-decision-header,
+  .controls-panel {
+    padding: clamp(6px, 1.5dvh, 16px);
+    gap: 8px;
+  }
+
+  .live-stat,
+  .ai-decision-item {
+    padding: clamp(6px, 1.2dvh, 14px) 4px;
+  }
+
+  .live-stat span,
+  .ai-decision-item span {
+    letter-spacing: 0.06em;
+    text-align: center;
+  }
+
+  .ai-decision-item strong {
+    font-size: clamp(0.8rem, 1.5vw, 1.1rem);
+  }
+
+  .ai-decision-header .panel-label {
+    margin-bottom: 0;
+  }
+
+  .controls-panel .actions {
+    width: 100%;
+    justify-content: start;
+    gap: 6px;
+  }
+
+  .controls-panel button {
+    padding: 8px 12px;
+    font-size: 0.875rem;
+  }
+
+  .controls-panel .help {
+    text-align: left;
+  }
+
+  .controls-panel kbd {
+    padding: 1px 4px;
+    margin: 0 1px;
   }
 }
 

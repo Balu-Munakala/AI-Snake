@@ -14,6 +14,7 @@ class GameManager {
             gamesPlayed: 0,
             gamesWon: 0,
             gamesLost: 0,
+            gamesAbandoned: 0,
 
             currentScore: 0,
             bestScore: 0,
@@ -84,6 +85,10 @@ class GameManager {
      */
 
     startGame() {
+        if (this.running) {
+            return;
+        }
+
         this.clearRestartTimer();
 
         this.currentGameNumber += 1;
@@ -91,6 +96,7 @@ class GameManager {
         this.stats.gamesPlayed += 1;
 
         this.stats.currentScore = 0;
+        this.stats.currentFoodEaten = 0;
         this.stats.currentSnakeLength = this.getSnakeLength();
         this.stats.currentGameTime = 0;
 
@@ -108,41 +114,42 @@ class GameManager {
     }
 
     endGame(won = false) {
-        if (!this.running) {
+        if (!this.finalizeRun(won)) {
             return;
         }
 
-        this.updateCurrentGameStats();
+        if (this.autoRestart) {
+            this.scheduleRestart();
+        }
+    }
 
-        this.stats.totalFoodEaten +=
-            this.stats.currentFoodEaten;
-
-        this.running = false;
-
-        if (won) {
-            this.stats.gamesWon += 1;
-        } else {
-            this.stats.gamesLost += 1;
+    finalizeRun(won) {
+        if (!this.running) {
+            return false;
         }
 
-        this.updateBestStats();
+        this.freezeActiveTime();
+        this.updateCurrentGameStats();
+        this.stats.totalPlayTime += this.stats.currentGameTime;
+        this.stats.totalFoodEaten += this.stats.currentFoodEaten;
+        this.running = false;
+
+        if (won === null) {
+            this.stats.gamesAbandoned += 1;
+        } else {
+            this.stats[won ? "gamesWon" : "gamesLost"] += 1;
+            this.updateBestStats();
+        }
 
         this.emit("gameEnd", {
             won,
+            abandoned: won === null,
             gameNumber: this.currentGameNumber,
             stats: this.getSnapshot()
         });
 
         this.emitStats();
-
-        console.log(
-            `Game #${this.currentGameNumber} ${won ? "WON" : "LOST"
-            }.`
-        );
-
-        if (this.autoRestart) {
-            this.scheduleRestart();
-        }
+        return true;
     }
 
     scheduleRestart() {
@@ -172,8 +179,6 @@ class GameManager {
             this.game.reset();
         }
 
-        this.startGame();
-
         if (typeof this.game.start === "function") {
             this.game.start();
         }
@@ -181,14 +186,24 @@ class GameManager {
 
     stop() {
         this.clearRestartTimer();
+        this.finalizeRun(null);
+    }
 
-        this.running = false;
+    pause() {
+        this.freezeActiveTime();
+    }
 
-        if (this.stats.startedAt !== null) {
-            this.updateCurrentGameStats();
+    resume() {
+        if (this.running && this.stats.startedAt === null) {
+            this.stats.startedAt = performance.now();
         }
+    }
 
-        console.log("GameManager stopped.");
+    freezeActiveTime() {
+        if (this.stats.startedAt !== null) {
+            this.stats.currentGameTime = this.getCurrentGameTime();
+            this.stats.startedAt = null;
+        }
     }
 
     /*
@@ -215,12 +230,6 @@ class GameManager {
 
         this.stats.currentSnakeLength =
             this.getSnakeLength();
-
-        this.stats.currentGameTime =
-            this.getCurrentGameTime();
-
-        this.stats.totalPlayTime =
-            this.getTotalPlayTime();
     }
 
     updateBestStats() {
@@ -254,6 +263,7 @@ class GameManager {
             gamesPlayed: 0,
             gamesWon: 0,
             gamesLost: 0,
+            gamesAbandoned: 0,
 
             currentScore: 0,
             bestScore: 0,
@@ -302,22 +312,14 @@ class GameManager {
 
     getCurrentGameTime() {
         if (this.stats.startedAt === null) {
-            return 0;
+            return this.stats.currentGameTime;
         }
 
-        return performance.now() - this.stats.startedAt;
+        return this.stats.currentGameTime + performance.now() - this.stats.startedAt;
     }
 
     getTotalPlayTime() {
-        let total = this.stats.totalPlayTime;
-
-        if (this.running && this.stats.startedAt !== null) {
-            total +=
-                performance.now() -
-                this.stats.startedAt;
-        }
-
-        return total;
+        return this.stats.totalPlayTime + (this.running ? this.getCurrentGameTime() : 0);
     }
 
     /*
@@ -337,13 +339,14 @@ class GameManager {
      */
 
     getWinRate() {
-        if (this.stats.gamesPlayed === 0) {
+        const gamesCompleted = this.stats.gamesWon + this.stats.gamesLost;
+        if (gamesCompleted === 0) {
             return 0;
         }
 
         return (
             this.stats.gamesWon /
-            this.stats.gamesPlayed
+            gamesCompleted
         ) * 100;
     }
 
@@ -368,6 +371,12 @@ class GameManager {
             gamesLost:
                 this.stats.gamesLost,
 
+            gamesCompleted:
+                this.stats.gamesWon + this.stats.gamesLost,
+
+            gamesAbandoned:
+                this.stats.gamesAbandoned,
+
             winRate:
                 this.getWinRate(),
 
@@ -390,7 +399,7 @@ class GameManager {
                 this.stats.totalFoodEaten,
 
             currentGameTime:
-                this.stats.currentGameTime,
+                this.getCurrentGameTime(),
 
             totalPlayTime:
                 this.getTotalPlayTime(),

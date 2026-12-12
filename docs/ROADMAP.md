@@ -1,0 +1,16 @@
+# Roadmap
+
+Implement one task at a time and update status with test evidence.
+
+- [ ] 0. Baseline: inspect local checkout, record existing behavior, run browser smoke test, agree on policies in REQUIREMENTS.md.
+- [x] 1. Test harness. `node --test` passes 9 baseline tests for board rules and lifecycle. Four expected failures reproduce elapsed-time double counting, paused time inclusion, Back leaving the run active, and an extra animation frame after a terminal tick. The harness loads the existing browser scripts without changing static deployment. Real-browser checks remain under Phase 0.
+- [x] 2. Lifecycle correctness. `node --test` passes all 16 tests, including active-time accounting, pause/resume, abandoned runs, repeated restart, Back during auto-restart, and terminal animation-frame cleanup. Lifecycle verification uses a simulated browser and clock. Real-browser checks remain under Phase 0.
+- [x] 3. State ownership. `node --test` passes all 21 tests, including live and simulated move parity, snapshot isolation, small-board reset, full-board victory, and startup for all four strategies. The browser controller holds a detached view of the environment, and Safe BFS uses the same transition as live play.
+- [x] 4. AI controller. `node --test` passes all 28 tests, including all strategy pairs on a compatible board, failed initialization, incompatible Hamiltonian, paused and rapid switches, next-run selection, and recovery after a decision failure. Tests verify board, run ID, and active-time preservation. Browser smoke testing remains under Phase 0.
+- [ ] 5. Presentation. Extracted canvas drawing and added generic path and cycle diagnostics, a registry-driven selector, and distinct pause messages for path and move availability. The board now draws a continuous snake with a directional head and a tapered tail. Node tests cover the selector, path overlays, and head and tail placement when they are adjacent. Desktop and mobile browser checks remain pending.
+- [x] 6. Algorithms. Node tests cover a board where BFS and DFS miss a route that opens as the tail moves, a DFS replanning fixture, Safe BFS tail-following legality, and A* through the registry. A seeded probe found no repeated DFS board states in 12,000 sampled positions on 4×4 to 8×8 boards before the first food, stop, or 128 moves. The reported loop remains unconfirmed. Real-browser checks remain pending.
+- [x] 7. Benchmarking. Headless seeded trials report separately for strict and assisted runs, including strategy and fallback segments in JSON. [Benchmark results](BENCHMARKS.md) record sample sizes, outcomes, and decision latency. `node --test` passes all 39 tests. Live per-strategy statistics for runs that switch strategies remain open under F07.
+- [ ] 8. Portfolio: update README, UML and LLD to match implemented design; CI test workflow, static deployment and livestream smoke test.
+
+## Suggested first Codex task
+Read AGENTS.md and docs. Inspect the local repository and compare against CODE_REVIEW.md. Do not edit files yet. Report confirmed defects, disproved findings, current structure, missing tests and a minimal implementation plan for tasks 1–2. Ask for approval before implementation.
