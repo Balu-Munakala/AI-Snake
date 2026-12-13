@@ -5,16 +5,9 @@
  *
  * Strategy:
  *
- * 1. Generate possible first moves.
- * 2. For every first move:
- *      - simulate the move
- *      - find a BFS path to food
- *      - simulate that complete path
- *      - check whether the snake can still reach its tail
- * 3. Choose the shortest SAFE path to food.
- * 4. If no safe food path exists:
- *      - choose a move that leaves the largest
- *        reachable area.
+ * Take adjacent food with a simulated escape, then look for a verified food
+ * route. If ordinary BFS cannot find one, periodically search with a moving
+ * body. Survival moves avoid complete board states visited since the last meal.
  *
  * Unlike normal BFS, Safe BFS considers
  * what happens after reaching the food.
@@ -55,307 +48,174 @@ class SafeBFSAI extends AIInterface {
 
         this.validateBoard();
 
-        this.path = [];
-        this.nextDirection = null;
-        this.searchNodes = 0;
-
+        this.reset();
         this.initialized = true;
     }
 
-
-    /**
-     * Main AI decision.
-     */
     getNextDirection() {
-
-        if (!this.initialized) {
-            this.initialize();
-        }
-
+        if (!this.initialized) this.initialize();
         this.path = [];
         this.nextDirection = null;
         this.searchNodes = 0;
+        this.decisionMessage = null;
 
-        const head =
-            this.getSnakeHead();
+        const head = this.getSnakeHead();
+        const food = this.getFood();
+        if (!head || !food || sameCell(head, food)) return null;
 
-        const food =
-            this.getFood();
-
-        if (!head || !food) {
-            return null;
-        }
-
-        const body = this.snake;
+        const snake = this.snake;
         const board = this.config.snapshot ?? {
-            width: this.width,
-            height: this.height,
-            snake: body,
-            food,
-            direction: (body.length > 1 ? getDirection(body[1], head) : null) ?? "RIGHT",
-            score: 0,
-            done: false,
-            won: false
+            width: this.width, height: this.height, snake, food,
+            direction: (snake.length > 1 ? getDirection(snake[1], head) : null) ?? "RIGHT",
+            score: 0, done: false, won: false
         };
+        const foodKey = `${board.score}:${positionKey(food.x, food.y)}`;
+        if (this.foodKey !== foodKey) {
+            this.visitedBoards.clear();
+            this.plannedFoodPath = null;
+            this.foodKey = foodKey;
+        }
+        this.visitedBoards.add(this.boardKey(board));
 
-        if (
-            sameCell(
-                head,
-                food
-            )
-        ) {
-            return null;
+        // A safe pickup takes precedence even if we're already following another route.
+        for (const target of board.foods ?? [food]) {
+            const bite = this.simulateMove(board, target);
+            if (bite.moved && (bite.state.won || this.hasFoodEscape(bite.state))) {
+                return this.choosePath([head, target]);
+            }
         }
 
-
-        /*
-         * ---------------------------------------------
-         * 1. Find SAFE paths to food.
-         * ---------------------------------------------
-         */
-
-        const safeFoodCandidates =
-            this.findSafeFoodPaths(
-                head,
-                food,
-                board
-            );
-
-
-        if (
-            safeFoodCandidates.length > 0
-        ) {
-
-            /*
-             * Shortest safe path wins.
-             */
-            safeFoodCandidates.sort(
-                (a, b) =>
-                    a.path.length -
-                    b.path.length
-            );
-
-            const selected =
-                safeFoodCandidates[0];
-
-            this.path =
-                selected.path;
-
-            this.nextDirection =
-                getDirection(
-                    head,
-                    selected.path[1]
-                );
-
-            return this.nextDirection;
+        if (this.plannedFoodPath && sameCell(this.plannedFoodPath[0], head)) {
+            return this.choosePath(this.plannedFoodPath);
         }
 
-
-        /*
-         * ---------------------------------------------
-         * 2. No safe food path.
-         *
-         * Preserve maximum space.
-         * ---------------------------------------------
-         */
-        
-        const fallback =
-        this.findBestSurvivalMove(
-            head,
-            food,
-            board
-        );
-
-        if (!fallback) {
-            return null;
+        let path = this.findSafeFoodPath(board);
+        const triedMovingBody = !path && this.visitedBoards.size % 4 === 1;
+        if (triedMovingBody) {
+            path = this.searchMovingBody(board, food);
         }
+        if (path) return this.choosePath(path);
 
-        this.path =
-            fallback.path;
+        this.plannedFoodPath = null;
+        const fallback = this.visitedBoards.size < 2048 ? this.findBestSurvivalMove(board) : null;
+        if (fallback) return this.choosePath(fallback);
+        if (!triedMovingBody) {
+            const recovery = this.searchMovingBody(board, food);
+            if (recovery) return this.choosePath(recovery);
+        }
+        this.decisionMessage = "Safe BFS found no safe food route or new survival route within its search budget.";
+        return null;
+    }
 
-        this.nextDirection =
-            getDirection(
-                head,
-                fallback.path[1]
-            );
-
+    choosePath(path) {
+        this.path = path;
+        this.nextDirection = getDirection(path[0], path[1]);
+        this.plannedFoodPath = path.length > 2 ? path.slice(1) : null;
         return this.nextDirection;
     }
 
-
-    /**
-     * Find all first moves that can eventually
-     * reach food safely.
-     */
-    findSafeFoodPaths(
-        head,
-        food,
-        board
-    ) {
-
-        const candidates = [];
-
-        const neighbors =
-            getNeighbors(head);
-
-
-        for (
-            const firstMove
-            of neighbors
-        ) {
-
-            /*
-             * Simulate the first movement.
-             */
-            const firstResult = this.simulateMove(board, firstMove);
-            const afterFirstMove = firstResult.state.snake;
-
-
-            if (!firstResult.moved) {
-                continue;
-            }
-
-
-            const remainingPath = this.findPath(
-                afterFirstMove,
-                afterFirstMove[0],
-                food,
-                true,
-                next => this.simulateMove(firstResult.state, next).moved
-            );
-            if (!remainingPath) {
-                continue;
-            }
-
-            const afterFood = this.simulatePath(firstResult.state, remainingPath);
-            if (afterFood && (afterFood.won || this.findTailPath(afterFood))) {
-                candidates.push({ path: [head, ...remainingPath] });
-            }
-        }
-
-
-        return candidates;
+    boardKey(board) {
+        return board.direction + ":" + board.snake.map(cell => cell.y * board.width + cell.x).join(",");
     }
 
+    findSafeFoodPath(board) {
+        const [head] = board.snake;
+        let best = null;
+        for (const neighbor of getNeighbors(head)) {
+            const first = this.simulateMove(board, neighbor);
+            // Adjacent food was checked already, including the moving-body escape.
+            if (!first.moved || sameCell(neighbor, board.food)) continue;
 
-    /**
-     * If no safe food path exists, choose a move
-     * that leaves the largest reachable area.
-     */
-    findBestSurvivalMove(
-        head,
-        food,
-        board
-    ) {
+            const nextBoard = first.state;
+            const path = this.findPath(nextBoard.snake, neighbor, board.food, true,
+                next => this.simulateMove(nextBoard, next).moved);
+            if (!path || (best && path.length + 1 >= best.length)) continue;
 
-        const candidates = [];
+            const complete = [head, ...path];
+            const afterFood = this.simulatePath(board, complete, this.visitedBoards);
+            if (afterFood && (afterFood.won || this.findTailPath(afterFood))) best = complete;
+        }
+        return best;
+    }
 
-        const neighbors =
-            getNeighbors(head);
+    hasFoodEscape(board) {
+        return Boolean(this.findTailPath(board) || this.searchMovingBody(board, board.snake.at(-1), true));
+    }
 
-
-        for (
-            const neighbor
-            of neighbors
-        ) {
-
-            const result = this.simulateMove(board, neighbor);
-
-
-            if (!result.moved) {
-                continue;
+    searchMovingBody(board, goal, escape = false) {
+        // Keep near-goal states at each depth. The cap protects the browser tick budget.
+        const depthLimit = 28;
+        const visited = new Set([this.boardKey(board)]);
+        let layer = [{ state: board, parent: null }];
+        for (let depth = 0; depth < depthLimit && layer.length; depth++) {
+            const nextLayer = [];
+            for (const node of layer) {
+                this.searchNodes++;
+                for (const head of getNeighbors(node.state.snake[0])) {
+                    const distance = manhattanDistance(head, goal);
+                    if (distance >= depthLimit - depth) continue;
+                    const result = this.simulateMove(node.state, head);
+                    if (!result.moved) continue;
+                    const next = { state: result.state, parent: node, distance };
+                    if (distance === 0 || (!escape && result.state.score > board.score)) {
+                        if (result.state.won || this.findTailPath(result.state)) {
+                            const path = [];
+                            for (let step = next; step; step = step.parent) path.push(step.state.snake[0]);
+                            return path.reverse();
+                        }
+                        continue;
+                    }
+                    const key = this.boardKey(result.state);
+                    if (visited.has(key) || (!escape && this.visitedBoards.has(key))) continue;
+                    visited.add(key);
+                    nextLayer.push(next);
+                }
             }
+            nextLayer.sort((a, b) => a.distance - b.distance);
+            layer = nextLayer.slice(0, 8);
+        }
+        return null;
+    }
 
-            const simulatedSnake = result.state.snake;
-
-
-            /*
-             * Count how much free space remains.
-             */
-            const reachableArea =
-                this.calculateReachableArea(
-                    simulatedSnake,
-                    simulatedSnake[0]
-                );
-
-            const canReachTail = this.findTailPath(result.state) !== null;
-
-            /*
-             * Also calculate distance to food.
-             *
-             * This means that when two moves have
-             * similar survival space, we prefer the
-             * one closer to food.
-             */
-            const distanceToFood =
-                manhattanDistance(
-                    neighbor,
-                    food
-                );
-
+    findBestSurvivalMove(board) {
+        const [head] = board.snake;
+        const candidates = [];
+        for (const neighbor of getNeighbors(head)) {
+            const result = this.simulateMove(board, neighbor);
+            // Growth that failed the escape test is never used as a survival move.
+            if (!result.moved || result.state.score > board.score ||
+                this.visitedBoards.has(this.boardKey(result.state))) continue;
 
             candidates.push({
-                path: [
-                    head,
-                    neighbor
-                ],
-                
-                canReachTail,
-
-                reachableArea,
-
-                distanceToFood
+                path: [head, neighbor],
+                canReachTail: Boolean(this.findTailPath(result.state)),
+                growthOptions: this.countGrowthOptions(result.state),
+                entersTail: sameCell(neighbor, board.snake.at(-1)),
+                reachableArea: this.calculateReachableArea(result.state.snake, neighbor),
+                distanceToFood: manhattanDistance(neighbor, board.food)
             });
         }
 
-
-        if (
-            candidates.length === 0
-        ) {
-            return null;
-        }
-
-
-        /*
-         * Prefer:
-         *
-         * 1. Larger reachable area
-         * 2. Smaller distance to food
-         */
-        candidates.sort(
-            (a, b) => {
-
-                if (
-                    a.canReachTail !==
-                    b.canReachTail
-                ) {
-                    return (
-                        Number(b.canReachTail) -
-                        Number(a.canReachTail)
-                    );
-                }
-
-                if (
-                    b.reachableArea !==
-                    a.reachableArea
-                ) {
-                    return (
-                        b.reachableArea -
-                        a.reachableArea
-                    );
-                }
-
-                return (
-                    a.distanceToFood -
-                    b.distanceToFood
-                );
-            }
-        );
-
-
-        return candidates[0];
+        candidates.sort((a, b) => Number(b.canReachTail) - Number(a.canReachTail)
+            || b.growthOptions - a.growthOptions || Number(a.entersTail) - Number(b.entersTail)
+            || b.reachableArea - a.reachableArea || a.distanceToFood - b.distanceToFood);
+        return candidates[0]?.path ?? null;
     }
 
+    countGrowthOptions(board) {
+        const tail = board.snake.at(-1);
+        let options = 0;
+        for (const next of getNeighbors(board.snake[0])) {
+            // Simulate a pickup here so the real transition keeps the tail in place.
+            const growth = this.simulateMove({ ...board, food: next, foods: undefined }, next);
+            if (!growth.moved) continue;
+            if (growth.state.won || getNeighbors(next).some(exit =>
+                !sameCell(exit, tail) && this.simulateMove(growth.state, exit).moved)) {
+                options++;
+            }
+        }
+        return options;
+    }
 
     findTailPath(board) {
         const path = this.findPath(
@@ -365,7 +225,13 @@ class SafeBFSAI extends AIInterface {
             true,
             next => this.simulateMove(board, next).moved
         );
-        return path?.length > 1 && this.simulatePath(board, path) ? path : null;
+        if (!path || path.length < 2) return null;
+        const escaped = this.simulatePath(board, path);
+        if (!escaped) return null;
+        const canContinue = escaped.won || getNeighbors(escaped.snake[0]).some(
+            next => this.simulateMove(escaped, next).moved
+        );
+        return canContinue ? path : null;
     }
 
     simulateMove(board, nextHead) {
@@ -374,12 +240,18 @@ class SafeBFSAI extends AIInterface {
         return transitionSnakeMove(board, direction);
     }
 
-    simulatePath(board, path) {
+    simulatePath(board, path, avoid = null) {
         let state = board;
         for (let index = 1; index < path.length; index++) {
             const result = this.simulateMove(state, path[index]);
             if (!result.moved) {
                 return null;
+            }
+            if (avoid) {
+                const grew = result.state.score > board.score;
+                if (grew ? index < path.length - 1 : avoid.has(this.boardKey(result.state))) {
+                    return null;
+                }
             }
             state = result.state;
         }
@@ -1033,6 +905,10 @@ class SafeBFSAI extends AIInterface {
         return this.searchNodes;
     }
 
+    getDecisionInfo() {
+        return { message: this.decisionMessage };
+    }
+
 
     /**
      * Reset AI state.
@@ -1042,5 +918,9 @@ class SafeBFSAI extends AIInterface {
         this.path = [];
         this.nextDirection = null;
         this.searchNodes = 0;
+        this.visitedBoards = new Set();
+        this.plannedFoodPath = null;
+        this.foodKey = null;
+        this.decisionMessage = null;
     }
 }

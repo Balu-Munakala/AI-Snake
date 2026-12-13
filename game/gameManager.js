@@ -7,6 +7,7 @@ class GameManager {
         this.restartDelay = Number.isFinite(options.restartDelay)
             ? options.restartDelay
             : 1000;
+        this.victoryRestartDelay = options.victoryRestartDelay ?? this.restartDelay;
 
         this.autoRestart = options.autoRestart !== false;
 
@@ -119,7 +120,7 @@ class GameManager {
         }
 
         if (this.autoRestart) {
-            this.scheduleRestart();
+            this.scheduleRestart(won ? this.victoryRestartDelay : this.restartDelay);
         }
     }
 
@@ -152,7 +153,7 @@ class GameManager {
         return true;
     }
 
-    scheduleRestart() {
+    scheduleRestart(delay = this.restartDelay) {
         this.clearRestartTimer();
 
         this.restartTimeoutId = setTimeout(() => {
@@ -163,7 +164,7 @@ class GameManager {
             }
 
             this.restartGame();
-        }, this.restartDelay);
+        }, delay);
     }
 
     restartGame() {

@@ -6,7 +6,12 @@ const AI_STRATEGIES = {
     "safe-bfs": { AIClass: SafeBFSAI, label: "Safe BFS", pathStyle: { strokeStyle: "rgba(126, 255, 180, 0.9)", lineWidth: 3 } },
     dfs: { AIClass: DFSAI, label: "DFS", pathStyle: { strokeStyle: "rgba(255, 126, 126, 0.9)", lineWidth: 3 } },
     "a-star": { AIClass: AStarAI, label: "A*", pathStyle: { strokeStyle: "rgba(204, 172, 255, 0.9)", lineWidth: 3 } },
-    learned: { AIClass: LearnedSnakeAI, label: "Learned shortcuts" }
+    learned: { AIClass: LearnedSnakeAI, label: "Adaptive shortcuts", pathStyle: { strokeStyle: "#70ead9", lineWidth: 3 } },
+    "cell-tree": { AIClass: CellTreeAI, label: "Cell tree" },
+    spiral: { AIClass: SpiralAI, label: "Spiral sweep" },
+    "lane-sweep": { AIClass: LaneSweepAI, label: "Lane sweep" },
+    "section-sweep": { AIClass: SectionSweepAI, label: "Section sweep" },
+    "split-sweep": { AIClass: SplitSweepAI, label: "Split sweep" }
 };
 
 

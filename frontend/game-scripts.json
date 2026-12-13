@@ -1,0 +1,23 @@
+[
+  "ai/core/gridUtils.js",
+  "game/gameRules.js",
+  "ai/core/aiInterface.js",
+  "ai/hamiltonianAI.js",
+  "ai/bfsAI.js",
+  "ai/safeBfsAI.js",
+  "ai/dfsAI.js",
+  "ai/aStarAI.js",
+  "ai/learnedSnakeValues.js",
+  "ai/learnedSnakeAI.js",
+  "ai/cellTreeAI.js",
+  "ai/fixedSweepAI.js",
+  "ai/spiralAI.js",
+  "ai/laneSweepAI.js",
+  "ai/sectionSweepAI.js",
+  "ai/core/aiRegistry.js",
+  "game/aiController.js",
+  "game/canvasRenderer.js",
+  "game/snakeEnvironment.js",
+  "game/gameManager.js",
+  "game/game.js"
+]

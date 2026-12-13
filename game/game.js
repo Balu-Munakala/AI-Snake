@@ -7,6 +7,8 @@
 
     const GRID_SIZE = 20;
     const TICK_MS = 105;
+    const PLAYBACK_SPEEDS = [0.5, 1, 1.5, 2, 4];
+    const VICTORY_RESTART_MS = 8000;
     const STORAGE_KEY = "minimal-snake-high-score-v1";
 
 
@@ -57,8 +59,14 @@
         message: $("game-message"),
         messageTitle: $("message-title"),
         messageDetail: $("message-detail"),
+        victoryStats: $("victory-stats"),
+        victoryScore: $("victory-score"),
+        victoryTime: $("victory-time"),
+        victoryBoard: $("victory-board"),
         start: $("start-button"),
         pause: $("pause-button"),
+        speed: $("playback-speed"),
+        liveStats: $("live-stats"),
         pathButton: $("path-button"),
         directionPad: $("direction-pad"),
         aiDetails: $("ai-details"),
@@ -67,6 +75,11 @@
         // Start screen
         startPanel: $("start-panel"),
         startAiButton: $("start-ai-button"),
+        startBoardSize: $("start-board-size"),
+        startFoodCount: $("start-food-count"),
+        startStrategy: $("start-strategy"),
+        startBoardTheme: $("start-board-theme"),
+        boardFrame: $("board-frame"),
         viewStatsButton: $("view-stats-button"),
         startGames: $("start-games"),
         startBestScore: $("start-best-score"),
@@ -127,6 +140,7 @@
         state: STATE.READY,
 
         board: null,
+        boardTheme: "arcade",
         pendingDirection: "RIGHT",
 
         get snake() {
@@ -141,6 +155,7 @@
 
         loopId: null,
         lastTick: 0,
+        playbackSpeed: 1,
 
         boardSize: 0,
         cellSize: 0,
@@ -152,7 +167,7 @@
         get aiCycle() { return this.aiController?.cycle ?? []; },
         strategyMessage: "",
         decisionFailure: null,
-        showAiPath: true,
+        showAiPath: false,
 
         aiDecision: {
             nextDirection: null,
@@ -315,6 +330,7 @@
         }
         game.ai.reset();
         game.board = game.environment.reset(game.ai.getInitialBoard?.(initialBoard) ?? initialBoard);
+        game.cellSize = game.boardSize / game.board.width;
         game.pendingDirection = game.board.direction;
         game.decisionFailure = null;
 
@@ -343,6 +359,7 @@
         }
 
         const resuming = game.state === STATE.PAUSED;
+        void prepareMoveSounds();
         game.decisionFailure = null;
         game.state = STATE.RUNNING;
         game.lastTick = performance.now();
@@ -433,7 +450,7 @@
         }
 
         const frameId = game.loopId;
-        if (now - game.lastTick >= TICK_MS) {
+        if (now - game.lastTick >= TICK_MS / game.playbackSpeed) {
             game.lastTick = now;
             update();
         }
@@ -479,7 +496,7 @@
             return { cells: game.aiCycle, closed: true };
         }
         return {
-            cells: game.ai?.getPath?.() ?? [],
+            cells: game.ai?.getPath?.(game.board) ?? [],
             closed: false,
             style: AIRegistry.getPathStyle(game.aiStrategy)
         };
@@ -610,6 +627,7 @@
         * Synchronize game controller state
         * with environment state.
         */
+        const previousDirection = game.board.direction;
         const state = result.state;
 
         game.board = state;
@@ -627,12 +645,23 @@
         * Environment decides whether
         * the game has ended.
         */
+        const turned = result.moved && state.direction !== previousDirection;
+        if (result.won) {
+            stopMoveSound();
+            playCue([523.25, 659.25, 783.99, 1046.5], 0.095, 0.17);
+        } else if (result.reason === "ate") {
+            stopMoveSound();
+            playCue([659.25, 880], 0.035, 0.065);
+        } else if (turned) {
+            playMoveSound(state.direction);
+        }
+
         if (result.done) {
             endGame(result.won, result.reason);
             return;
         }
 
-        if (result.moved) {
+        if (turned) {
             flashDirection(state.direction);
         }
 
@@ -663,26 +692,17 @@
 
         stopLoop();
 
+        game.gameManager?.endGame(won);
         updateUI(
             won ? "Board cleared!" : "Game over",
             won
-                ? "The AI filled every cell."
+                ? `Auto-restart after ${VICTORY_RESTART_MS / 1000} seconds`
                 : reason === "wall"
-                    ? "The AI hit the wall."
-                    : "The AI hit its own body."
+                    ? "The snake hit the wall."
+                    : "The snake hit its own body."
         );
 
         render();
-
-        /*
-         * GameManager handles:
-         * - statistics
-         * - game number
-         * - automatic restart
-         */
-        if (game.gameManager) {
-            game.gameManager.endGame(won);
-        }
     }
 
 
@@ -711,7 +731,7 @@
         );
 
         game.boardSize = size;
-        game.cellSize = size / GRID_SIZE;
+        game.cellSize = size / game.board.width;
 
         render();
     }
@@ -720,6 +740,88 @@
     /* =========================================================
        UI
     ========================================================= */
+
+    const moveSounds = new Map();
+    let soundContext;
+    let activeSound;
+    let soundLoading;
+
+    function stopMoveSound() {
+        if (activeSound) {
+            activeSound.stop();
+            activeSound = null;
+        }
+    }
+
+    function playMoveSound(direction) {
+        const buffer = moveSounds.get(direction);
+        if (!buffer || soundContext.state !== "running") {
+            return;
+        }
+        stopMoveSound();
+        const source = soundContext.createBufferSource();
+        const gain = soundContext.createGain();
+        gain.gain.value = 0.25;
+        source.buffer = buffer;
+        source.connect(gain).connect(soundContext.destination);
+        source.onended = () => {
+            source.disconnect();
+            gain.disconnect();
+            if (activeSound === source) activeSound = null;
+        };
+        activeSound = source;
+        source.start();
+    }
+
+    function playCue(notes, spacing, duration) {
+        if (soundContext?.state !== "running") {
+            return;
+        }
+
+        const now = soundContext.currentTime;
+        notes.forEach((frequency, index) => {
+            const start = now + index * spacing;
+            const oscillator = soundContext.createOscillator();
+            const gain = soundContext.createGain();
+            oscillator.type = "triangle";
+            oscillator.frequency.value = frequency;
+            gain.gain.setValueAtTime(0, start);
+            gain.gain.linearRampToValueAtTime(0.12, start + 0.008);
+            gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+            oscillator.connect(gain).connect(soundContext.destination);
+            oscillator.onended = () => {
+                oscillator.disconnect();
+                gain.disconnect();
+            };
+            oscillator.start(start);
+            oscillator.stop(start + duration);
+        });
+    }
+
+    async function prepareMoveSounds() {
+        if (!window.AudioContext) {
+            return;
+        }
+        try {
+            soundContext ??= new window.AudioContext();
+            if (soundContext.state === "suspended") await soundContext.resume();
+            soundLoading ??= Promise.all(Object.entries({ UP: "w", LEFT: "a", DOWN: "s", RIGHT: "d" }).map(
+                async ([direction, key]) => {
+                    if (moveSounds.has(direction)) return;
+                    try {
+                        const response = await fetch(`sounds/${key}.wav`);
+                        if (!response.ok) return;
+                        const buffer = await soundContext.decodeAudioData(await response.arrayBuffer());
+                        moveSounds.set(direction, buffer);
+                    } catch {
+                        // A missing or invalid clip leaves this direction silent.
+                    }
+                }
+            ));
+        } catch {
+            // Playback can be unavailable until the next browser gesture.
+        }
+    }
 
     let pressedDirectionKey = null;
     let directionPulse = null;
@@ -733,21 +835,18 @@
 
     function flashDirection(direction) {
         clearDirectionPad();
-        if (!ui.aiDetails.classList.contains("is-hidden")) {
+        if (!ui.aiDetails.classList.contains("is-hidden") ||
+            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
             return;
         }
 
         pressedDirectionKey = ui.directionPad.querySelector(`[data-direction="${direction}"]`);
         pressedDirectionKey.classList.add("is-pressed");
-        if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-            directionPulse = pressedDirectionKey.animate?.(
-                [
-                    { boxShadow: "0 0 20px var(--snake)" },
-                    { boxShadow: "0 0 12px var(--snake-glow)" }
-                ],
-                { duration: TICK_MS }
-            );
-        }
+        directionPulse = pressedDirectionKey.animate([
+            { transform: "translateY(3px) scale(0.94)", boxShadow: "0 0 18px var(--snake)" },
+            { transform: "translateY(1px)", boxShadow: "0 0 5px var(--snake-glow)" }
+        ], { duration: 100 });
+        directionPulse.onfinish = clearDirectionPad;
     }
 
     function updateUI(title, detail) {
@@ -758,13 +857,11 @@
         ui.score.textContent = String(game.score);
         ui.highScore.textContent = String(game.highScore);
 
-        ui.status.textContent = game.aiEnabled
-            ? `AI • ${game.state.replace("_", " ")}`
-            : game.state.replace("_", " ");
+        ui.status.textContent = game.state.replace("_", " ");
 
         const messages = {
             [STATE.READY]: [
-                "AI Ready",
+                "Ready",
                 "The snake will play automatically."
             ],
 
@@ -780,6 +877,14 @@
         };
 
         const message = messages[game.state];
+        const victory = game.state === STATE.GAME_OVER && game.board.won;
+        ui.message.classList.toggle("is-victory", victory);
+        ui.victoryStats.classList.toggle("is-hidden", !victory);
+        if (victory) {
+            ui.victoryScore.textContent = String(game.score);
+            ui.victoryTime.textContent = formatTime(game.gameManager?.getSnapshot().currentGameTime ?? 0);
+            ui.victoryBoard.textContent = `${game.board.width} × ${game.board.height}`;
+        }
 
         ui.message.classList.toggle(
             "is-hidden",
@@ -793,7 +898,7 @@
 
         ui.start.textContent =
             game.state === STATE.READY
-                ? "Start AI"
+                ? "Start game"
                 : "Restart game";
 
         ui.pause.disabled =
@@ -1010,11 +1115,29 @@
     function render() {
         const showOverlay = game.showAiPath && !ui.aiDetails.classList.contains("is-hidden");
         const overlay = showOverlay ? getStrategyOverlay() : null;
-        renderSnakeBoard(ctx, game.board, game.boardSize, game.cellSize, overlay);
+        renderSnakeBoard(ctx, game.board, game.boardSize, game.cellSize, overlay,
+            SNAKE_BOARD_THEMES[game.boardTheme]);
+    }
+
+    function setPlaybackSpeed(speed) {
+        if (PLAYBACK_SPEEDS.includes(speed)) {
+            game.playbackSpeed = speed;
+        }
+        ui.speed.value = String(game.playbackSpeed);
     }
 
     function onKeyDown(event) {
         const key = event.key;
+
+        if (!event.ctrlKey && !event.metaKey && !event.altKey &&
+            !event.target?.closest?.("select") && !ui.gameScreen.classList.contains("is-hidden") &&
+            ["-", "=", "+", "0"].includes(key)) {
+            event.preventDefault();
+            const index = PLAYBACK_SPEEDS.indexOf(game.playbackSpeed);
+            const nextIndex = Math.max(0, Math.min(PLAYBACK_SPEEDS.length - 1, index + (key === "-" ? -1 : 1)));
+            setPlaybackSpeed(key === "0" ? 1 : PLAYBACK_SPEEDS[nextIndex]);
+            return;
+        }
 
         if (event.target?.closest?.("button, select")) {
             return;
@@ -1066,7 +1189,11 @@
             key.toLowerCase() === "r"
         ) {
             event.preventDefault();
-            restartGame();
+            if (game.state === STATE.READY && !ui.startPanel.classList.contains("is-hidden")) {
+                beginNewGame(true);
+            } else {
+                restartGame();
+            }
         }
     }
 
@@ -1171,6 +1298,9 @@
 
         getGameState: () => ({
             state: game.state,
+            width: game.board.width,
+            height: game.board.height,
+            foods: (game.board.foods ?? (game.board.food ? [game.board.food] : [])).map(cell => ({ ...cell })),
 
             snake: game.snake.map(segment => ({
                 x: segment.x,
@@ -1241,7 +1371,7 @@
         }
     );
 
-    function beginNewGame() {
+    function beginNewGame(useStartSettings = false) {
         if (
             game.state === STATE.RUNNING ||
             game.state === STATE.PAUSED
@@ -1249,6 +1379,20 @@
             return;
         }
 
+        if (useStartSettings) {
+            if (Object.hasOwn(SNAKE_BOARD_THEMES, ui.startBoardTheme.value)) {
+                game.boardTheme = ui.startBoardTheme.value;
+                ui.boardFrame.setAttribute("data-board-theme", game.boardTheme);
+            }
+            const size = Number(ui.startBoardSize.value) || GRID_SIZE;
+            const foodCount = Number(ui.startFoodCount.value) || 1;
+            const strategy = ui.startStrategy.value || game.aiController.pendingId || game.aiStrategy;
+            if (size !== game.board.width || foodCount !== game.environment.foodCount) {
+                game.environment = new SnakeEnvironment({ width: size, height: size, foodCount });
+                game.aiController = new AIController(AIRegistry);
+            }
+            game.aiController.request(strategy);
+        }
         resetGame();
         startGame();
 
@@ -1268,7 +1412,7 @@
 
     ui.startAiButton.addEventListener(
         "click",
-        beginNewGame
+        () => beginNewGame(true)
     );
 
     ui.viewStatsButton.addEventListener(
@@ -1293,11 +1437,22 @@
         }
     );
 
+    ui.speed.addEventListener("change", () => {
+        setPlaybackSpeed(Number(ui.speed.value));
+        canvas.focus();
+    });
+
     ui.aiDetailsButton.addEventListener("click", () => {
         const showDetails = ui.aiDetails.classList.toggle("is-hidden") === false;
+        if (showDetails) {
+            game.showAiPath = false;
+            ui.pathButton.textContent = "Show path";
+            updateAiDecisionUI();
+        }
         ui.directionPad.classList.toggle("is-hidden", showDetails);
+        ui.liveStats.classList.toggle("is-hidden", !showDetails);
         ui.aiDetailsButton.setAttribute("aria-expanded", String(showDetails));
-        const label = showDetails ? "Hide AI details" : "Show AI details";
+        const label = showDetails ? "Hide strategy details" : "Show strategy details";
         ui.aiDetailsButton.setAttribute("aria-label", label);
         ui.aiDetailsButton.title = label;
         clearDirectionPad();
@@ -1312,8 +1467,8 @@
 
             ui.pathButton.textContent =
                 game.showAiPath
-                    ? "Hide AI Path"
-                    : "Show AI Path";
+                    ? "Hide path"
+                    : "Show path";
 
             render();
 
@@ -1372,12 +1527,17 @@
         game.board = game.environment.getState();
         game.aiController = new AIController(AIRegistry);
         game.aiController.request("hamiltonian");
-        ui.aiStrategySelect.replaceChildren(...AIRegistry.getStrategies().map(id => {
+        function optionFor(id, label) {
             const option = document.createElement("option");
             option.value = id;
-            option.textContent = AIRegistry.getLabel(id);
+            option.textContent = label;
             return option;
-        }));
+        }
+        const options = () => AIRegistry.getStrategies().map(id => optionFor(id, AIRegistry.getLabel(id)));
+        ui.aiStrategySelect.replaceChildren(...options());
+        ui.startStrategy.replaceChildren(optionFor("", "Current strategy"), ...options());
+        ui.startBoardTheme.replaceChildren(...Object.entries(SNAKE_BOARD_THEMES)
+            .map(([id, palette]) => optionFor(id, palette.label)));
 
         /*
          * GameManager must already be loaded.
@@ -1402,6 +1562,7 @@
         game.gameManager = new GameManager({
             game: game,
             restartDelay: 1000,
+            victoryRestartDelay: VICTORY_RESTART_MS,
             autoRestart: true
         });
 

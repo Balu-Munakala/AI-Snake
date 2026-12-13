@@ -35,7 +35,8 @@ function transitionSnakeMove(board, direction) {
     const { x, y } = board.snake[0];
     const vector = SNAKE_DIRECTIONS[direction];
     const head = { x: x + vector.x, y: y + vector.y };
-    const ate = board.food !== null && sameCell(head, board.food);
+    const foods = board.foods ?? (board.food ? [board.food] : []);
+    const ate = foods.some(food => sameCell(head, food));
     const body = ate ? board.snake : board.snake.slice(0, -1);
     const hitsWall = !isInsideBoard(head, board.width, board.height);
     const hitsBody = body.some(segment => sameCell(segment, head));
@@ -50,12 +51,14 @@ function transitionSnakeMove(board, direction) {
 
     const snake = [head, ...body];
     const won = ate && snake.length === board.width * board.height;
+    const remaining = ate ? foods.filter(food => !sameCell(head, food)) : foods;
     return {
         state: {
             ...board,
             snake,
             direction,
-            food: ate ? null : board.food,
+            food: remaining[0] ?? null,
+            ...(board.foods ? { foods: remaining } : {}),
             score: board.score + Number(ate),
             done: won,
             won

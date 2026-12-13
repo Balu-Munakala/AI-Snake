@@ -8,8 +8,13 @@ class SnakeEnvironment {
             throw new RangeError("Snake board dimensions must be integers of at least 2.");
         }
         this.random = config.random ?? Math.random;
+        this.foodCount = config.foodCount ?? 1;
+        if (!Number.isInteger(this.foodCount) || this.foodCount < 1) {
+            throw new RangeError("Food count must be a positive integer.");
+        }
         this.snake = [];
         this.food = null;
+        this.foods = [];
         this.direction = "RIGHT";
         this.score = 0;
         this.done = false;
@@ -27,8 +32,8 @@ class SnakeEnvironment {
     }
 
     reset(board = this.getInitialBoard()) {
-        const food = this.createFood(board.snake);
-        Object.assign(this, board, { food });
+        const foods = this.refillFood(board.snake);
+        Object.assign(this, board, { food: foods[0] ?? null, foods });
         return this.getState();
     }
 
@@ -38,6 +43,7 @@ class SnakeEnvironment {
             height: this.height,
             snake: this.snake.map(segment => ({ ...segment })),
             food: this.food ? { ...this.food } : null,
+            ...(this.foodCount > 1 ? { foods: this.foods.map(cell => ({ ...cell })) } : {}),
             direction: this.direction,
             score: this.score,
             done: this.done,
@@ -49,7 +55,9 @@ class SnakeEnvironment {
         const board = this.getState();
         const { state, reward, reason, moved = false } = transitionSnakeMove(board, action);
         if (reason === "ate") {
-            state.food = this.createFood(state.snake);
+            const foods = this.refillFood(state.snake, state.foods);
+            state.food = foods[0] ?? null;
+            if (this.foodCount > 1) state.foods = foods;
         }
         if (state !== board) {
             Object.assign(this, state);
@@ -57,8 +65,9 @@ class SnakeEnvironment {
         return { state: this.getState(), reward, reason, moved, done: this.done, won: this.won };
     }
 
-    createFood(snake = this.snake) {
+    refillFood(snake, existing = []) {
         const occupied = new Set(snake.map(({ x, y }) => positionKey(x, y)));
+        for (const { x, y } of existing) occupied.add(positionKey(x, y));
         const freeCells = [];
         for (let y = 0; y < this.height; y++) {
             for (let x = 0; x < this.width; x++) {
@@ -68,13 +77,14 @@ class SnakeEnvironment {
             }
         }
 
-        if (!freeCells.length) {
-            return null;
+        const foods = [...existing];
+        while (foods.length < this.foodCount && freeCells.length) {
+            const sample = this.random();
+            if (!Number.isFinite(sample) || sample < 0 || sample >= 1) {
+                throw new RangeError("Snake random source must return a number in [0, 1).");
+            }
+            foods.push(freeCells.splice(Math.floor(sample * freeCells.length), 1)[0]);
         }
-        const sample = this.random();
-        if (!Number.isFinite(sample) || sample < 0 || sample >= 1) {
-            throw new RangeError("Snake random source must return a number in [0, 1).");
-        }
-        return freeCells[Math.floor(sample * freeCells.length)];
+        return foods;
     }
 }

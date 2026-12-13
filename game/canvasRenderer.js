@@ -1,14 +1,25 @@
 "use strict";
 
-function renderSnakeBoard(ctx, board, size, cellSize, overlay) {
+const SNAKE_BOARD_THEMES = Object.freeze({
+    arcade: { label: "Arcade green", board: "#101719", grid: "#1b2728", body: "#84ce68",
+        outline: "#274e3b", head: "#d8ff92", tail: "#69b98b", eyes: "#18291f", food: "#ff876e" },
+    ocean: { label: "Deep ocean", board: "#0b1426", grid: "#1b304a", body: "#46bdeb",
+        outline: "#184f72", head: "#c3f6ff", tail: "#5d8cdc", eyes: "#10213d", food: "#ffae61" },
+    sunset: { label: "Desert sunset", board: "#23151b", grid: "#3b2531", body: "#f18a54",
+        outline: "#793b38", head: "#ffe0a2", tail: "#d16c80", eyes: "#3f202b", food: "#69efdb" },
+    violet: { label: "Electric violet", board: "#181326", grid: "#302548", body: "#ad86f8",
+        outline: "#4c367d", head: "#ede0ff", tail: "#8374d7", eyes: "#231638", food: "#f7df6c" }
+});
+
+function renderSnakeBoard(ctx, board, size, cellSize, overlay, palette = SNAKE_BOARD_THEMES.arcade) {
     if (!size) {
         return;
     }
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = "#101719";
+    ctx.fillStyle = palette.board;
     ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = "#1b2728";
+    ctx.strokeStyle = palette.grid;
     ctx.lineWidth = 1;
     ctx.lineCap = "butt";
     ctx.lineJoin = "miter";
@@ -27,11 +38,11 @@ function renderSnakeBoard(ctx, board, size, cellSize, overlay) {
         drawSnakeRoute(ctx, overlay, cellSize);
     }
 
-    if (board.food) {
-        drawSnakeFood(ctx, board.food, cellSize);
+    for (const food of board.foods ?? (board.food ? [board.food] : [])) {
+        drawSnakeFood(ctx, food, cellSize, palette);
     }
 
-    drawSnake(ctx, board.snake, cellSize);
+    drawSnake(ctx, board.snake, cellSize, palette);
 }
 
 function drawSnakeRoute(ctx, { cells, closed, style }, cellSize) {
@@ -58,7 +69,7 @@ function drawSnakeRoute(ctx, { cells, closed, style }, cellSize) {
     ctx.restore();
 }
 
-function drawSnake(ctx, snake, size) {
+function drawSnake(ctx, snake, size, palette = SNAKE_BOARD_THEMES.arcade) {
     const [head, neck] = snake;
     if (!head) {
         return;
@@ -74,20 +85,20 @@ function drawSnake(ctx, snake, size) {
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.lineWidth = size * 0.72;
-        ctx.strokeStyle = "#274e3b";
+        ctx.strokeStyle = palette.outline;
         ctx.stroke();
         ctx.lineWidth = size * 0.58;
-        ctx.strokeStyle = "#84ce68";
+        ctx.strokeStyle = palette.body;
         ctx.stroke();
     }
 
     if (neck) {
-        drawSnakeTail(ctx, snake.at(-1), snake.at(-2), size);
+        drawSnakeTail(ctx, snake.at(-1), snake.at(-2), size, palette);
     }
-    drawSnakeHead(ctx, head, neck, size);
+    drawSnakeHead(ctx, head, neck, size, palette);
 }
 
-function drawSnakeHead(ctx, head, neck, size) {
+function drawSnakeHead(ctx, head, neck, size, palette) {
     const dx = neck ? head.x - neck.x : 1;
     const dy = neck ? head.y - neck.y : 0;
     const x = (head.x + 0.5) * size;
@@ -96,13 +107,13 @@ function drawSnakeHead(ctx, head, neck, size) {
 
     ctx.beginPath();
     ctx.ellipse(x, y, size * 0.43, size * 0.38, angle, 0, 2 * Math.PI);
-    ctx.fillStyle = "#d8ff92";
+    ctx.fillStyle = palette.head;
     ctx.fill();
     ctx.lineWidth = size * 0.075;
-    ctx.strokeStyle = "#294935";
+    ctx.strokeStyle = palette.outline;
     ctx.stroke();
 
-    ctx.fillStyle = "#18291f";
+    ctx.fillStyle = palette.eyes;
     for (const side of [-1, 1]) {
         const ahead = size * 0.17;
         const across = side * size * 0.17;
@@ -113,7 +124,7 @@ function drawSnakeHead(ctx, head, neck, size) {
     }
 }
 
-function drawSnakeTail(ctx, tip, base, size) {
+function drawSnakeTail(ctx, tip, base, size, palette) {
     const dx = tip.x - base.x;
     const dy = tip.y - base.y;
     const x = (base.x + 0.5) * size;
@@ -128,13 +139,13 @@ function drawSnakeTail(ctx, tip, base, size) {
         x + dy * width, y - dx * width);
     ctx.closePath();
     ctx.lineWidth = size * 0.065;
-    ctx.strokeStyle = "#274e3b";
+    ctx.strokeStyle = palette.outline;
     ctx.stroke();
-    ctx.fillStyle = "#69b98b";
+    ctx.fillStyle = palette.tail;
     ctx.fill();
 }
 
-function drawSnakeFood(ctx, cell, size) {
+function drawSnakeFood(ctx, cell, size, palette) {
     const x = (cell.x + 0.5) * size;
     const y = (cell.y + 0.5) * size;
     const radius = size * 0.32;
@@ -144,7 +155,7 @@ function drawSnakeFood(ctx, cell, size) {
     ctx.lineTo(x, y + radius);
     ctx.lineTo(x - radius, y);
     ctx.lineTo(x, y - radius);
-    ctx.fillStyle = "#ff876e";
+    ctx.fillStyle = palette.food;
     ctx.fill();
 
     ctx.beginPath();

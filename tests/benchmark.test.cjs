@@ -6,6 +6,12 @@ const game = loadGame();
 const settings = { strategy: 'a-star', seed: 1, size: 4, maxMoves: 300 };
 const withoutTiming = ({ decisionMs, ...result }) => result;
 
+test('Safe BFS clears the seeded board where it used to loop two food short', () => {
+    const result = runTrial(game, { strategy: 'safe-bfs', seed: 3, size: 6, maxMoves: 1296 });
+    assert.equal(result.reason, 'victory');
+    assert.equal(result.score, 33);
+});
+
 test('a seeded strict run reproduces its outcome independently of decision timing', () => {
     const first = runTrial(game, settings);
     const second = runTrial(game, settings);
@@ -38,6 +44,46 @@ test('victory and move limit are recorded separately', () => {
     const report = summarize([win, capped]);
     assert.equal(report.winRate, 0.5);
     assert.deepEqual(report.endings, { victory: 1, 'move-limit': 1 });
+});
+
+test('cell-tree clears seeded boards and reports completed food gaps', () => {
+    for (const seed of [1, 19, 42]) {
+        const result = runTrial(game, { strategy: 'cell-tree', size: 6, seed, maxMoves: 1296 });
+        assert.equal(result.won, true);
+        assert.equal(result.foodGaps.length, 33);
+        assert.equal(result.lateFoodGaps.length, 18);
+        assert.equal(result.foodGaps.reduce((sum, gap) => sum + gap, 0), result.moves);
+        assert.equal(result.fallbackMoves, 0);
+    }
+});
+
+test('spiral sweeps fill a board in every food mode', () => {
+    for (const foodCount of [1, 3, 8]) {
+        const run = runTrial(game, { strategy: 'spiral', size: 12, foodCount, seed: 13, maxMoves: 12 ** 4 });
+        assert.equal(run.won, true, `food count ${foodCount}`);
+        assert.equal(run.score, 141);
+        assert.equal(run.fallbackMoves, 0);
+    }
+});
+
+test('lane sweeps clear the board in every food mode', () => {
+    for (const foodCount of [1, 3, 8]) {
+        const run = runTrial(game, { strategy: 'lane-sweep', size: 12, foodCount, seed: 13, maxMoves: 12 ** 4 });
+        assert.equal(run.reason, 'victory', `food count ${foodCount}`);
+        assert.equal(run.score, 141);
+        assert.equal(run.fallbackMoves, 0);
+    }
+});
+
+test('section and split sweeps clear seeded boards in all food modes', () => {
+    for (const strategy of ['section-sweep', 'split-sweep']) {
+        for (const foodCount of [1, 3, 8]) {
+            const run = runTrial(game, { strategy, size: 12, foodCount, seed: 13, maxMoves: 12 ** 4 });
+            assert.equal(run.reason, 'victory', `${strategy}, food count ${foodCount}`);
+            assert.equal(run.score, 141);
+            assert.equal(run.fallbackMoves, 0);
+        }
+    }
 });
 
 test('a repeated board ends a deterministic run before its move limit', () => {

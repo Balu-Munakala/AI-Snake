@@ -6,11 +6,10 @@ const vm = require('node:vm');
 
 function loadGame() {
     const root = path.resolve(__dirname, '..');
-    const html = readFileSync(path.join(root, 'index.html'), 'utf8');
-    const scripts = Array.from(html.matchAll(/<script\s+src="([^"?]+)(?:\?[^"]*)?"/g), ([, file]) => file);
+    const scripts = require('../frontend/game-scripts.json');
     const firstPresentationScript = scripts.indexOf('game/game.js');
     if (firstPresentationScript < 0) {
-        throw new Error('Could not find the game entry point in index.html.');
+        throw new Error('Could not find the game entry point in the runtime script list.');
     }
 
     const context = vm.createContext({ structuredClone, console: { log() {}, error() {} } });
@@ -30,9 +29,9 @@ function seededRandom(seed) {
     };
 }
 
-function runTrial(game, { strategy, seed, maxMoves, mode = 'strict', size = 20 }) {
+function runTrial(game, { strategy, seed, maxMoves, mode = 'strict', size = 20, foodCount = 1 }) {
     const environment = new game.SnakeEnvironment({
-        width: size, height: size, random: seededRandom(seed)
+        width: size, height: size, foodCount, random: seededRandom(seed)
     });
     const controller = new game.AIController(game.AIRegistry);
     const initialBoard = environment.getInitialBoard();
@@ -47,6 +46,9 @@ function runTrial(game, { strategy, seed, maxMoves, mode = 'strict', size = 20 }
     let reason = 'move-limit';
     const segments = [];
     const decisionMs = [];
+    const foodGaps = [];
+    const lateFoodGaps = [];
+    let lastFoodMove = 0;
     const seen = new Set();
 
     while (moves < maxMoves) {
@@ -86,11 +88,15 @@ function runTrial(game, { strategy, seed, maxMoves, mode = 'strict', size = 20 }
             segment.attempts++;
             segment.food += result.state.score - board.score;
         }
+        moves += Number(result.moved);
         if (result.state.score > board.score) {
+            const gap = moves - lastFoodMove;
+            foodGaps.push(gap);
+            if (board.snake.length >= size * size / 2) lateFoodGaps.push(gap);
+            lastFoodMove = moves;
             seen.clear();
         }
         board = result.state;
-        moves += Number(result.moved);
         if (result.done || !result.moved) {
             reason = result.reason;
             break;
@@ -98,11 +104,13 @@ function runTrial(game, { strategy, seed, maxMoves, mode = 'strict', size = 20 }
     }
 
     return { strategy, mode, seed, score: board.score, moves, won: board.won, reason,
-        fallbackMoves, segments, decisionMs };
+        fallbackMoves, segments, decisionMs, foodGaps, lateFoodGaps };
 }
 
 function summarize(trials) {
     const decisions = trials.flatMap(trial => trial.decisionMs).sort((a, b) => a - b);
+    const p95 = samples => samples.length ? samples[Math.ceil(samples.length * 0.95) - 1] : null;
+    const mergeGaps = key => trials.flatMap(trial => trial[key]).sort((a, b) => a - b);
     const totals = { wins: 0, score: 0, moves: 0, assistedTrials: 0, fallbackMoves: 0 };
     const endings = {};
     for (const trial of trials) {
@@ -121,7 +129,9 @@ function summarize(trials) {
         meanMoves: totals.moves / trials.length,
         decisions: decisions.length,
         meanDecisionMs: decisions.reduce((sum, value) => sum + value, 0) / decisions.length,
-        p95DecisionMs: decisions[Math.ceil(decisions.length * 0.95) - 1],
+        p95DecisionMs: p95(decisions),
+        p95FoodGap: p95(mergeGaps('foodGaps')),
+        p95LateFoodGap: p95(mergeGaps('lateFoodGaps')),
         assistedTrials: totals.assistedTrials,
         fallbackMoves: totals.fallbackMoves,
         endings
@@ -142,6 +152,7 @@ function main() {
             trials: { type: 'string', default: '5' },
             seed: { type: 'string', default: '1' },
             size: { type: 'string', default: '20' },
+            food: { type: 'string', default: '1' },
             'max-moves': { type: 'string', default: '100000' },
             mode: { type: 'string', default: 'strict' },
             strategy: { type: 'string' },
@@ -154,6 +165,7 @@ function main() {
         throw new Error('The final seed must fit in an unsigned 32-bit integer.');
     }
     const size = positiveInteger(values.size, 'size', 2);
+    const foodCount = positiveInteger(values.food, 'food');
     const maxMoves = positiveInteger(values['max-moves'], 'max-moves');
     if (!['strict', 'assisted'].includes(values.mode)) {
         throw new Error('--mode must be strict or assisted.');
@@ -162,14 +174,14 @@ function main() {
     const strategies = values.strategy ? [values.strategy] : game.AIRegistry.getStrategies();
     const results = strategies.map(strategy => {
         const runs = Array.from({ length: trials }, (_, index) =>
-            runTrial(game, { strategy, seed: firstSeed + index, size, maxMoves, mode: values.mode }));
+            runTrial(game, { strategy, seed: firstSeed + index, size, foodCount, maxMoves, mode: values.mode }));
         return {
             strategy,
             ...summarize(runs),
             runs: runs.map(({ decisionMs, ...run }) => run)
         };
     });
-    const settings = { mode: values.mode, size, firstSeed, trials, maxMoves };
+    const settings = { mode: values.mode, size, foodCount, firstSeed, trials, maxMoves };
     if (values.json) {
         console.log(JSON.stringify({ settings, results }, null, 2));
         return;

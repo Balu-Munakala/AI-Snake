@@ -6,9 +6,10 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = file => readFileSync(path.join(root, file), 'utf8');
-const html = read('index.html');
-const scripts = Array.from(html.matchAll(/<script\s+src="([^"?]+)(?:\?[^"]*)?"/g),
-    ([, file]) => new vm.Script(read(file), { filename: file }));
+const html = ['ScoreHeader', 'StartScreen', 'GameScreen', 'StatisticsScreen']
+    .map(name => read(`frontend/${name}.jsx`).replaceAll('className=', 'class=')).join('\n');
+const scripts = JSON.parse(read('frontend/game-scripts.json'))
+    .map(file => new vm.Script(read(file), { filename: file }));
 const noop = () => {};
 
 const domain = vm.createContext();
@@ -141,6 +142,51 @@ test('Safe BFS selects the final food without requiring an escape route', () => 
     assert.equal(environment.step('UP').won, true);
 });
 
+test('Safe BFS eats adjacent food when the moving body opens an escape', () => {
+    const environment = new SnakeEnvironment({ width: 5, height: 5, random: () => 0 });
+    environment.snake = [
+        cell(1, 2), cell(0, 2), cell(0, 3), cell(1, 3), cell(2, 3), cell(3, 3),
+        cell(3, 2), cell(4, 2), cell(4, 3), cell(4, 4), cell(3, 4), cell(2, 4)
+    ];
+    environment.food = cell(2, 2);
+    const board = environment.getState();
+    const safe = new SafeBFSAI(strategyConfig(board));
+    safe.initialize();
+    const bite = safe.simulateMove(board, board.food);
+    assert.equal(safe.findTailPath(bite.state), null);
+    assert.equal(safe.getNextDirection(), 'RIGHT');
+    assert.equal(environment.step(safe.nextDirection).reason, 'ate');
+});
+
+test('Safe BFS declines a legal bite that would immediately trap the head', () => {
+    const environment = new SnakeEnvironment({ width: 4, height: 4 });
+    environment.snake = [cell(1, 0), cell(1, 1), cell(0, 1), cell(0, 2)];
+    environment.direction = 'UP';
+    environment.food = cell(0, 0);
+    const board = environment.getState();
+    const safe = new SafeBFSAI(strategyConfig(board));
+    assert.equal(safe.simulateMove(board, board.food).reason, 'ate');
+    assert.equal(safe.getNextDirection(), 'RIGHT');
+});
+
+test('Safe BFS leaves room for growth instead of taking a tighter tail-following move', () => {
+    const environment = new SnakeEnvironment({ width: 5, height: 5 });
+    environment.snake = [cell(0, 2), cell(1, 2), cell(1, 1), cell(0, 1)];
+    environment.direction = 'LEFT';
+    environment.food = cell(2, 1);
+    const board = environment.getState();
+    const safe = new SafeBFSAI(strategyConfig(board));
+    safe.initialize();
+
+    const tailMove = safe.simulateMove(board, cell(0, 1));
+    const openMove = safe.simulateMove(board, cell(0, 3));
+    assert.ok(safe.findTailPath(tailMove.state));
+    assert.ok(safe.findTailPath(openMove.state));
+    assert.equal(safe.countGrowthOptions(tailMove.state), 1);
+    assert.equal(safe.countGrowthOptions(openMove.state), 2);
+    assert.deepEqual(position(safe.findBestSurvivalMove(board)[1]), [0, 3]);
+});
+
 function strategyConfig(board) {
     return { ...board, snapshot: board, boardWidth: board.width, boardHeight: board.height };
 }
@@ -228,14 +274,18 @@ test('reset places a valid snake on a small board and rejects invalid configurat
     assert.deepEqual(environment.getState(), before);
 });
 
-function bootGame() {
+function bootGame({ AudioContext, fetch, reducedMotion = true } = {}) {
     let now = 0;
     let nextId = 0;
     const frames = new Map();
     const timers = new Map();
     const canvasRoutes = [];
+    const canvasFillColors = [];
     let drawingOverlay = false;
     const canvasContext = new Proxy({
+        fillRect() {
+            canvasFillColors.push(this.fillStyle);
+        },
         save() {
             drawingOverlay = true;
             canvasRoutes.push('open');
@@ -265,7 +315,10 @@ function bootGame() {
             },
             clientWidth: 480,
             replaceChildren(...children) { this.children = children; },
-            setAttribute: noop,
+            attributes: {},
+            setAttribute(name, value) {
+                this.attributes[name] = String(value);
+            },
             getContext: () => canvasContext,
             focus: noop,
             addEventListener: (name, listener) => listeners.set(name, listener),
@@ -282,12 +335,26 @@ function bootGame() {
     }
     const padKeys = new Map(Array.from(html.matchAll(/data-direction="([^"]+)"/g),
         ([, direction]) => [direction, element()]));
+    const pulses = [];
+    for (const [direction, key] of padKeys) {
+        key.animate = () => {
+            const pulse = { direction, cancel: noop };
+            pulses.push(pulse);
+            return pulse;
+        };
+    }
     elements.get('direction-pad').querySelector = selector =>
         padKeys.get(selector.match(/"([^"]+)"/)?.[1]);
 
-    const window = { addEventListener: noop, matchMedia: () => ({ matches: true }) };
+    const windowListeners = new Map();
+    const window = {
+        AudioContext,
+        addEventListener: (name, listener) => windowListeners.set(name, listener),
+        matchMedia: () => ({ matches: reducedMotion })
+    };
     const context = vm.createContext({
         window,
+        fetch,
         structuredClone,
         document: { getElementById: id => elements.get(id), createElement: () => element() },
         localStorage: { getItem: () => null, setItem: noop },
@@ -332,11 +399,158 @@ function bootGame() {
 
     frame(0);
     return { api: window.snakeGame, context, element: id => elements.get(id), click: id => elements.get(id).click(),
+        pressKey: key => windowListeners.get('keydown')({ key, preventDefault: noop }),
         selectStrategy: value => elements.get('ai-strategy-select').change(value),
-        advance, frame, frames, timers, canvasRoutes, forceWallCollision };
+        advance, frame, frames, timers, canvasRoutes, canvasFillColors, forceWallCollision, pulses, padKeys };
 }
 
-const strategies = ['hamiltonian', 'bfs', 'dfs', 'safe-bfs', 'a-star', 'learned'];
+function bootGameWithCueRecorder() {
+    const notes = [];
+    class AudioContext {
+        state = 'running';
+        currentTime = 0;
+        createGain() {
+            return { connect: noop, gain: {
+                setValueAtTime: noop, linearRampToValueAtTime: noop, exponentialRampToValueAtTime: noop
+            } };
+        }
+        createOscillator() {
+            return {
+                frequency: {},
+                connect: gain => gain,
+                start() { notes.push(this.frequency.value); },
+                stop: noop
+            };
+        }
+    }
+    return { game: bootGame({ AudioContext }), notes };
+}
+
+test('a food pickup plays the short cue during a running game', () => {
+    const { game, notes } = bootGameWithCueRecorder();
+    vm.runInContext(`
+        SnakeEnvironment.prototype.refillFood = function (snake) {
+            return [{ x: snake[0].x + 1, y: snake[0].y }];
+        };
+    `, game.context);
+    game.element('start-strategy').value = 'bfs';
+    game.click('start-ai-button');
+    assert.deepEqual(notes, []);
+    game.frame();
+    assert.equal(game.api.getGameState().score, 1);
+    assert.equal(game.api.getState(), 'RUNNING');
+    assert.equal(notes.length, 2);
+});
+
+test('a victory plays its own cue and holds the final board until its longer restart delay', () => {
+    const { game, notes } = bootGameWithCueRecorder();
+    vm.runInContext(`
+        const initial = SnakeEnvironment.prototype.getInitialBoard;
+        SnakeEnvironment.prototype.getInitialBoard = function () {
+            const board = initial.call(this);
+            const ai = new HamiltonianAI({ boardWidth: this.width, boardHeight: this.height });
+            ai.initialize();
+            const snake = ai.getCycle().slice(0, -1).reverse();
+            return { ...board, snake, score: snake.length - 3,
+                direction: getDirection(snake[1], snake[0]) };
+        };
+    `, game.context);
+    game.element('start-board-size').value = '12';
+    game.element('start-board-theme').value = 'ocean';
+    game.click('start-ai-button');
+    assert.equal(game.canvasFillColors.at(-1), '#0b1426');
+    assert.equal(game.element('board-frame').attributes['data-board-theme'], 'ocean');
+    game.frame();
+    assert.equal(game.api.getState(), 'GAME_OVER');
+    assert.equal(game.api.getGameState().snake.length, 144);
+    assert.equal(game.element('game-message').classList.contains('is-victory'), true);
+    assert.equal(game.element('victory-score').textContent, '141');
+    assert.equal(game.element('victory-board').textContent, '12 × 12');
+    assert.equal(game.api.getStats().gamesWon, 1);
+    assert.equal(notes.length, 4);
+    assert.equal(game.timers.size, 1);
+    game.advance(7999);
+    assert.equal(game.api.getState(), 'GAME_OVER');
+    game.advance(1);
+    assert.equal(game.api.getState(), 'RUNNING');
+    assert.equal(game.element('victory-stats').classList.contains('is-hidden'), true);
+    assert.equal(game.canvasFillColors.at(-1), '#0b1426');
+    assert.equal(notes.length, 4);
+});
+
+const strategies = ['hamiltonian', 'bfs', 'dfs', 'safe-bfs', 'a-star', 'learned', 'cell-tree'];
+
+test('cell-tree perimeters form adjacent full-board cycles for both trunk orientations', () => {
+    const game = bootGame();
+    vm.runInContext(`
+        for (const [width, height] of [[2, 2], [4, 6], [20, 20]]) {
+            const strategy = new CellTreeAI({ boardWidth: width, boardHeight: height });
+            strategy.initialize();
+            for (const horizontal of [true, false]) {
+                const trunks = (horizontal ? width : height) / 2;
+                for (let trunk = 0; trunk < trunks; trunk++) {
+                    strategy.setCycle(buildCellTreeCycle(width, height, horizontal, trunk));
+                    strategy.validateCycle();
+                }
+            }
+        }
+    `, game.context);
+});
+
+test('fixed sweeps cover every selectable board and use the cycle successor after locking', () => {
+    const game = bootGame();
+    vm.runInContext(`
+        for (const [Strategy, width] of [SpiralAI, LaneSweepAI, SectionSweepAI, SplitSweepAI].flatMap(
+            strategy => [12, 16, 20, 24].map(size => [strategy, size])
+        )) {
+            const size = width * width;
+            let board;
+            const ai = new Strategy({ boardWidth: width, boardHeight: width, get snapshot() { return board; } });
+            ai.initialize();
+            ai.validateCycle();
+            const lock = ai.getShortcutLimit(size);
+            const snake = ai.cycle.slice(0, lock).reverse();
+            const food = ai.cycle[lock + 1];
+            board = { width, height: width, snake, food, foods: [food], done: false, won: false,
+                direction: getDirection(snake[1], snake[0]), score: snake.length - 3 };
+            const direction = ai.getNextDirection();
+            if (direction !== getDirection(snake[0], ai.cycle[lock]) ||
+                !transitionSnakeMove(board, direction).moved) {
+                throw new Error('Fixed sweep broke its cycle after locking');
+            }
+        }
+    `, game.context);
+});
+
+test('lane sweep shortcuts an empty stretch and never skips food on that stretch', () => {
+    const game = bootGame();
+    const result = vm.runInContext(`
+        const snake = [{ x: 5, y: 0 }, { x: 4, y: 0 }, { x: 3, y: 0 }];
+        const sideFood = { x: 5, y: 1 };
+        const laneFood = { x: 6, y: 0 };
+        const board = { width: 12, height: 12, snake, food: sideFood, foods: [sideFood],
+            direction: 'RIGHT', score: 0, done: false, won: false };
+        const ai = new LaneSweepAI({ boardWidth: 12, boardHeight: 12, snapshot: board });
+        ai.initialize();
+        const shortcut = ai.getNextDirection();
+        board.foods.push(laneFood);
+        const takesLaneFood = ai.getNextDirection();
+        board.foods.pop();
+        const length = ai.cycle.length;
+        const headIndex = ai.positionToIndex.get('5,0');
+        board.snake = Array.from({ length: length / 2 },
+            (_, offset) => ai.cycle[(headIndex - offset + length) % length]);
+        const lateShortcut = ai.getNextDirection();
+        board.snake = Array.from({ length: ai.getShortcutLimit(length) },
+            (_, offset) => ai.cycle[(headIndex - offset + length) % length]);
+        const lockedMove = ai.getNextDirection();
+        ({ shortcut, takesLaneFood, lateShortcut, lockedMove });
+    `, game.context);
+    assert.equal(result.shortcut, 'DOWN');
+    assert.equal(result.takesLaneFood, 'RIGHT');
+    assert.equal(result.lateShortcut, 'DOWN');
+    assert.equal(result.lockedMove, 'RIGHT');
+});
 
 test('all registered strategies start and move through the browser scripts', () => {
     for (const strategy of strategies) {
@@ -377,7 +591,8 @@ test('strategy selector shows the active entry and DFS reports path length after
     const game = bootGame();
     const selector = game.element('ai-strategy-select');
     assert.deepEqual(selector.children.map(option => option.textContent),
-        ['Hamiltonian', 'BFS', 'Safe BFS', 'DFS', 'A*', 'Learned shortcuts']);
+        ['Hamiltonian', 'BFS', 'Safe BFS', 'DFS', 'A*', 'Adaptive shortcuts', 'Cell tree',
+            'Spiral sweep', 'Lane sweep', 'Section sweep', 'Split sweep']);
     game.api.start();
     assert.equal(game.element('ai-route-label').textContent, 'Cycle position');
     game.selectStrategy('dfs');
@@ -390,11 +605,117 @@ test('strategy selector shows the active entry and DFS reports path length after
     assert.equal(game.element('ai-strategy-status').textContent, '');
 });
 
+test('start options configure a new board, food density, and spiral strategy', () => {
+    const game = bootGame();
+    game.element('start-board-size').value = '12';
+    game.element('start-food-count').value = '8';
+    game.element('start-strategy').value = 'spiral';
+    game.click('start-ai-button');
+    const state = game.api.getGameState();
+    assert.equal(state.width, 12);
+    assert.equal(state.height, 12);
+    assert.equal(state.foods.length, 8);
+    assert.equal(game.api.getAIStatus().active, 'spiral');
+    game.frame();
+    assert.equal(game.api.getState(), 'RUNNING');
+    game.api.restart();
+    assert.equal(game.api.getGameState().foods.length, 8);
+    assert.equal(game.api.getGameState().width, 12);
+});
+
+test('eating secondary food grows the snake and preserves the other food', () => {
+    const environment = new SnakeEnvironment({ width: 4, height: 4, foodCount: 3, random: () => 0 });
+    environment.reset();
+    environment.food = cell(0, 0);
+    environment.foods = [environment.food, cell(3, 2), cell(0, 1)];
+    const oldTail = environment.getState().snake.at(-1);
+    const result = environment.step('RIGHT');
+    assert.equal(result.reason, 'ate');
+    assert.equal(result.state.score, 1);
+    assert.deepEqual(position(result.state.snake.at(-1)), position(oldTail));
+    assert.deepEqual(Array.from(result.state.foods.slice(0, 2), position), [[0, 0], [0, 1]]);
+    assert.equal(new Set(Array.from(result.state.foods, food => position(food).join(','))).size, 3);
+});
+
+test('automatic clicks and pad flashes happen once per successful turn', async () => {
+    const played = [];
+    class AudioContext {
+        state = 'running';
+        destination = {};
+        async resume() {}
+        async decodeAudioData(clip) { return clip; }
+        createGain() { return { gain: {}, connect: noop, disconnect: noop }; }
+        createBufferSource() {
+            return {
+                connect: gain => gain,
+                disconnect: noop,
+                start() { played.push(this.buffer); },
+                stop: noop
+            };
+        }
+    }
+    const game = bootGame({
+        AudioContext,
+        reducedMotion: false,
+        fetch: async path => ({ ok: true, arrayBuffer: async () => path })
+    });
+    game.click('start-ai-button');
+    await new Promise(resolve => setImmediate(resolve));
+    const initialDirection = game.api.getGameState().direction;
+    const turn = initialDirection === 'UP' || initialDirection === 'DOWN' ? 'RIGHT' : 'DOWN';
+    vm.runInContext(`HamiltonianAI.prototype.getNextDirection = () => "${initialDirection}"`, game.context);
+    game.frame();
+    assert.deepEqual(played, []);
+    assert.deepEqual(game.pulses, []);
+    vm.runInContext(`HamiltonianAI.prototype.getNextDirection = () => "${turn}"`, game.context);
+    game.frame();
+    const key = { RIGHT: 'd', DOWN: 's' }[turn];
+    assert.deepEqual(played, [`sounds/${key}.wav`]);
+    assert.equal(game.pulses.length, 1);
+    assert.equal(game.pulses[0].direction, turn);
+    assert.equal(game.padKeys.get(turn).classList.contains('is-pressed'), true);
+    game.pulses[0].onfinish();
+    assert.equal(game.padKeys.get(turn).classList.contains('is-pressed'), false);
+    game.frame();
+    assert.equal(played.length, 1);
+    assert.equal(game.pulses.length, 1);
+});
+
+test('playback speed changes move timing and hotkeys restore normal speed', () => {
+    const game = bootGame();
+    game.click('start-ai-button');
+    const speed = game.element('playback-speed');
+    const head = () => position(game.api.getGameState().snake[0]);
+    const initial = head();
+    speed.change('0.5');
+    game.frame(105);
+    assert.deepEqual(head(), initial);
+    game.frame(105);
+    const next = head();
+    assert.notDeepEqual(next, initial);
+    game.pressKey('0');
+    assert.equal(speed.value, '1');
+    game.pressKey('+');
+    game.pressKey('+');
+    game.pressKey('+');
+    assert.equal(speed.value, '4');
+    game.frame(27);
+    assert.notDeepEqual(head(), next);
+    game.pressKey('-');
+    assert.equal(speed.value, '2');
+    assert.equal(game.frames.size, 1);
+    assert.equal(game.api.getStats().gamesPlayed, 1);
+});
+
 test('the overlay toggle hides and shows both cycles and open paths', () => {
     const game = bootGame();
     game.api.start();
     assert.deepEqual(game.canvasRoutes, []);
     game.click('ai-details-button');
+    assert.deepEqual(game.canvasRoutes, []);
+    assert.equal(game.element('live-stats').classList.contains('is-hidden'), false);
+    assert.equal(game.element('path-button').textContent, 'Show path');
+    game.click('path-button');
     assert.deepEqual(game.canvasRoutes, ['closed']);
     game.selectStrategy('dfs');
     game.frame();
@@ -403,6 +724,24 @@ test('the overlay toggle hides and shows both cycles and open paths', () => {
     game.click('path-button');
     game.frame();
     assert.equal(game.canvasRoutes.length, visibleCount);
+    game.click('path-button');
+    const countBeforeReopen = game.canvasRoutes.length;
+    game.click('ai-details-button');
+    game.click('ai-details-button');
+    assert.equal(game.element('path-button').textContent, 'Show path');
+    assert.equal(game.canvasRoutes.length, countBeforeReopen);
+});
+
+test('adaptive shortcuts draws a route ahead of the live head', () => {
+    const game = bootGame();
+    game.element('start-strategy').value = 'learned';
+    game.click('start-ai-button');
+    game.click('ai-details-button');
+    game.click('path-button');
+    assert.equal(game.canvasRoutes.at(-1), 'open');
+    game.frame();
+    assert.equal(game.canvasRoutes.at(-1), 'open');
+    assert.match(game.element('ai-cycle-position').textContent, /^\d+ moves?$/);
 });
 
 test('no route and no legal move have distinct pause messages', () => {

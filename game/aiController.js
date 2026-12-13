@@ -71,9 +71,9 @@ class AIController {
                 }
                 return {
                     kind: "no-path",
-                    message: this.cycle.length
+                    message: this.strategy.getDecisionInfo?.()?.message ?? (this.cycle.length
                         ? "The strategy found no move. A legal move is available."
-                        : "No route to food found. A legal move is available."
+                        : "No route to food found. A legal move is available.")
                 };
             }
             const { reason, moved } = transitionSnakeMove(board, direction);

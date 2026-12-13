@@ -1,0 +1,8 @@
+{
+  "appId": "com.snakecircuit.game",
+  "appName": "Snake Circuit",
+  "webDir": "dist",
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

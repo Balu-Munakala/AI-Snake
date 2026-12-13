@@ -8,6 +8,7 @@ class LearnedSnakeAI extends HamiltonianAI {
     }
 
     reset() {
+        this.previewBoard = null;
         this.path = [];
     }
 
@@ -15,18 +16,35 @@ class LearnedSnakeAI extends HamiltonianAI {
         return [];
     }
 
-    getPath() {
+    getPath(board = this.config.snapshot) {
+        if (!board || board.done || !board.snake.length) {
+            return [];
+        }
+        if (board === this.previewBoard) {
+            return this.path;
+        }
+
+        this.previewBoard = board;
+        this.path = [board.snake[0]];
+        let preview = board;
+        for (let step = 0; step < 8; step++) {
+            const decision = this.bestCandidate(this.candidates(preview));
+            if (!decision) {
+                break;
+            }
+            const move = transitionSnakeMove(preview, decision.direction);
+            preview = move.state;
+            this.path.push(preview.snake[0]);
+            // The real board may spawn a new apple after this move.
+            if (move.reason !== "moved") {
+                break;
+            }
+        }
         return this.path;
     }
 
     getNextDirection() {
-        this.path = [];
-        const board = this.config.snapshot;
-        const decision = this.bestCandidate(this.candidates(board));
-        if (decision) {
-            this.path = [board.snake[0], decision.head];
-        }
-        return decision?.direction ?? null;
+        return this.bestCandidate(this.candidates(this.config.snapshot))?.direction ?? null;
     }
 
     candidates(board) {

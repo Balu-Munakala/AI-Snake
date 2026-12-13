@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Snake Circuit</string>
+    <string name="title_activity_main">Snake Circuit</string>
+    <string name="package_name">com.snakecircuit.game</string>
+    <string name="custom_url_scheme">com.snakecircuit.game</string>
+</resources>
